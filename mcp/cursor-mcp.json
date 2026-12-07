@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "prosode": {
+      "type": "http",
+      "url": "https://prosode.dev/v1/mcp"
+    },
+    "prosode-local": {
+      "command": "python",
+      "args": ["mcp/local_mcp_server.py"],
+      "env": {
+        "PROSODE_LOCAL_URL": "http://127.0.0.1:8000",
+        "PROSODE_INTERNAL_SECRET": "local-dev-secret",
+        "PROSODE_ADAPTERS_DIR": "./adapters"
+      }
+    }
+  }
+}

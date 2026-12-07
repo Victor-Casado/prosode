@@ -1,0 +1,938 @@
+# Prosode - Complete Documentation & Technical Blog
+
+> Train 1-to-1 Faithful Voice Translator models on 20 to 200 real emails, posts, or articles in about 3 minutes on pure pre-RLHF Qwen3.5-9B-Base weights. Connect coding agents over zero-key Browser OAuth 2.1 Streamable HTTP MCP, or call the OpenAI-compatible HTTP API with a Bearer API key.
+
+## Quick Links & Discovery
+- Homepage: https://prosode.dev/
+- Web Workspace: https://prosode.dev/app
+- Blog Index: https://prosode.dev/blog
+- Blog RSS: https://prosode.dev/blog/rss.xml
+- Summary Docs (llms.txt): https://prosode.dev/llms.txt
+- Agent Skill: https://prosode.dev/SKILL.md
+- MCP Streamable HTTP Endpoint: https://prosode.dev/v1/mcp
+- MCP Server Card: https://prosode.dev/.well-known/mcp/server-card.json
+- A2A Agent Card: https://prosode.dev/.well-known/agent-card.json
+- OAuth 2.1 Protected Resource Metadata (RFC 9728): https://prosode.dev/.well-known/oauth-protected-resource
+- OAuth 2.1 Authorization Server Metadata (RFC 8414): https://prosode.dev/.well-known/oauth-authorization-server
+
+## Product Overview & Architecture
+- Base Weights: Pure pre-RLHF Qwen3.5-9B-Base (never chat-aligned instruct weights, avoiding RLHF stylistic mode collapse).
+- Adapter Isolation: Private per-voice LoRA adapter trained on 20 to 200 clean human samples in ~3 minutes on dedicated cloud GPUs.
+- Context Window: Full 32k token context window for complete incoming threads, briefs, transcripts, and specs.
+- 1-to-1 Faithful Voice Translation: Write complete, 100%-accurate `source_text` first (preserving exact facts, numbers, dates, names, URLs, and `@handles`), then translate 1-to-1 with K=4 anchor-recall, zero-hallucination, and anti-copy safeguards.
+- Gen-2 Polish Retrain: Save real edits via `save_voice_edit` or `POST /v1/voices/:id/edits` and trigger `retrain_voice` (1 free Gen-2 polish retrain included per voice, ~3 min, zero downtime).
+
+## Connect via MCP (Zero-Key Browser OAuth 2.1)
+- Endpoint: https://prosode.dev/v1/mcp
+- Protocol: MCP Streamable HTTP (2025-11-25)
+- Auth: Standard MCP Browser OAuth 2.1 + PKCE (S256) with RFC 9728 / RFC 8414 / RFC 7591 dynamic client registration. Scopes: `mcp:tools`, `voices:read`, `voices:write`, `draft:write`.
+
+```bash
+# Claude Code (zero-key Browser OAuth 2.1)
+claude mcp add --transport http prosode https://prosode.dev/v1/mcp
+
+# Codex CLI (zero-key Browser OAuth 2.1)
+codex mcp add prosode --url https://prosode.dev/v1/mcp
+```
+
+```json
+{
+  "mcpServers": {
+    "prosode": {
+      "type": "http",
+      "url": "https://prosode.dev/v1/mcp"
+    }
+  }
+}
+```
+
+### MCP Tools
+- `get_account_status`: Check the authenticated Prosode workspace for free custom voice availability, remaining API credits in USD, voice counts, and current per-voice and per-token pricing.
+- `list_voices`: View all custom fine-tuned voice models in the authenticated Prosode workspace, including each model's slug, channel context_type, training status, and clean sample count.
+- `preview_cleanroom`: Run Prosode's Zero-Orphan Cleanroom filter on candidate writing samples in dry-run mode before training. Shows how many samples pass versus get dropped for quotes, signatures, broken links, or missing image references without spending credits.
+- `train_voice`: Run Prosode's Zero-Orphan Cleanroom on writing samples and launch private fine-tuning (~3 minutes) for a new channel-specific voice model. Your first voice is free; additional voices cost $10 flat (deducted from credits or returns a clickable Stripe checkout_url).
+- `get_voice_status`: See live training status (queued, cleaning, training, ready, failed), progress percentage, cleanroom stats, and error details for a voice model.
+- `draft_in_voice`: Translate a complete, 100%-accurate source_text draft 1-to-1 into one of your fine-tuned Prosode voice models using K=4 deterministic anchor-recall, zero-hallucination, and anti-copy safeguards. Include every exact fact, number, dollar figure, date, name, URL, and @handle in source_text so nothing is invented or dropped (or pass optional notes for quick bullet-list drafting), plus optional background context up to 32k tokens.
+- `save_voice_edit`: Save a user's or agent's edited, approved, or rejected draft to the cloud for that voice model so Prosode can learn from corrections and queue them for Generation 2+ retraining.
+- `list_voice_edits`: List saved cloud edits (original draft, final edited text, verdict, and edit notes) plus the pending edit count queued for the next generation retrain of a voice model.
+- `retrain_voice`: Start a zero-downtime Generation 2+ polish retrain for an existing voice model using saved cloud edits (2x weight on pending corrections), optional additional_samples, and/or an updated voice_description. Each voice includes 1 free Generation-2 polish retrain; Generation 3+ retrains cost $10 flat (deducted from credits or returns a clickable Stripe checkout_url). Your current generation stays live while the next generation trains.
+- `delete_voice`: Permanently delete a custom voice model and its adapter weights from your Prosode workspace.
+
+### MCP Prompts
+- `onboard_and_train_voice`: End-to-end onboarding workflow: inspect workspace, offer automated data collection (browser scrape of sent emails/LinkedIn/X, local files, OR cloning a public website's editorial style), verify with cleanroom, train, and test draft.
+- `collect_samples_from_browser`: Guide the agent to automate a browser (on the user's logged-in Gmail, Outlook, LinkedIn, or X session) to collect 20-100 of the user's own sent messages/posts cleanly without manual copy-paste.
+- `clone_website_style`: Fetch 20-150 clean articles or pages from a public website/blog whose writing style the user admires, train a style-reference voice model, and draft original content for the user's own business in that cadence.
+- `draft_from_notes`: Write a complete, 100%-accurate source_text draft (preserving every fact, number, name, URL, and @handle) and translate it 1-to-1 via draft_in_voice using the user's trained voice model.
+- `audit_voice_samples`: Run preview_cleanroom on a candidate corpus and report how many clean examples pass before committing to a training run.
+
+### MCP Resources
+- `prosode://guide`: Complete instructions for training channel-specific voices, collecting corpora automatically, cloning admired styles, and translating complete factual source_text 1-to-1 into the target voice.
+- `prosode://collection-playbook`: Step-by-step recipes for automating a browser to collect sent emails/LinkedIn/X messages and scraping public websites to clone an editorial style for your business.
+- `prosode://voices`: Live JSON catalog of all custom voice models and readiness states in this workspace.
+
+## Direct HTTP & OpenAI-Compatible API
+- Create a `prs_live_...` Bearer API key at https://prosode.dev/app and pass `Authorization: Bearer $PROSODE_API_KEY`.
+- POST https://prosode.dev/v1/draft: 1-to-1 faithful voice translation (`source_text`) or bullet drafting (`notes`); returns `draft`, `faithfulness`, and `usage`.
+- POST https://prosode.dev/v1/chat/completions: Drop-in OpenAI SDK endpoint (`base_url="https://prosode.dev/v1"`, `model="<voice_slug>"`, streaming supported).
+- GET/POST https://prosode.dev/v1/voices and GET/PATCH/DELETE https://prosode.dev/v1/voices/:id: Manage voices and trigger training.
+- POST/GET https://prosode.dev/v1/voices/:id/edits and DELETE https://prosode.dev/v1/voices/:id/edits/:editId: Save human or agent corrections for Gen-2+ polish retrains.
+- POST https://prosode.dev/v1/voices/:id/retrain: Zero-downtime Generation 2+ retrain merging original corpus, upsampled edits, and optional additional_samples.
+
+## Pricing
+- First custom voice fine-tune: Free (+ $1 starter drafting credits)
+- Generation-2 polish retrain: 1 free per voice (included with every voice)
+- Each additional channel voice or Generation 3+ retrain: $10 flat (~3 min training, zero downtime on retrain)
+- Drafting usage: $0.40 per 1M input tokens, $1.50 per 1M output tokens across a 32k context window
+- Weight export for self-hosting: Contact hello@prosode.dev
+
+---
+
+# Prosode Agent Guide (`https://prosode.dev`)
+
+Upload 20-200 real text samples to train a private custom voice model in ~3 minutes, then call it over Streamable HTTP MCP (`https://prosode.dev/v1/mcp`) and an OpenAI-compatible HTTP API (`https://prosode.dev/v1/draft`, `https://prosode.dev/v1/chat/completions`).
+
+## Recommended Workflow
+1. Call `get_account_status` and `list_voices` to inspect existing voices, free voice availability, and credit balance.
+2. Collect 20 to 200 clean text samples for **one single channel or style**: either automate the user's browser or scan local files to gather their own sent emails, LinkedIn messages, X posts, or articles, or fetch 20-150 clean articles from a public website whose editorial style they want to clone for their business. (Read `prosode://collection-playbook` for exact recipes.)
+3. Call `preview_cleanroom` with `samples` to confirm clean sample count after quotes, signatures, and broken links are stripped (minimum 5 required; 20-100 recommended).
+4. Call `train_voice` with `slug`, `context_type`, and `samples`. If `payment_required: true`, hand the returned `checkout_url` ($10 flat) directly to the user.
+5. Poll `get_voice_status` until `status === "ready"` (~3 minutes).
+6. Write the complete, 100%-accurate `source_text` yourself first (every exact fact, number, dollar figure, date, name, URL, and `@handle` so the voice model never has to guess or invent details), then call `draft_in_voice` with `model` and `source_text` (plus optional raw `context` up to 32k tokens; optional `notes` also remains supported for quick bullet lists). If `warming: true` is returned during cold GPU startup, wait ~20 seconds and retry.
+7. **Cloud Edit Flywheel (Generation 2+):** After showing a Prosode draft to the user, if the user edits, approves, or rejects it, call `save_voice_edit` with `original_draft` and the exact final `edited_text` (plus an optional `edit_note`). Each voice includes **1 free Generation-2 polish retrain** (Gen 3+ is $10 flat). Once 5+ edits accumulate, or when the user supplies `additional_samples` or an updated `voice_description`, offer to run `retrain_voice`. The current adapter stays live with zero downtime while the new generation trains, and pending edits receive 2x weight.
+
+## Critical Drafting Rule (1-to-1 Faithful Voice Translator)
+- **Write the complete, 100%-accurate `source_text` yourself first** (every exact fact, number, dollar figure, date, name, URL, and `@handle` so the voice model never has to guess or invent details), then pass `source_text` to `draft_in_voice`.
+- Prosode's anti-copy 1-to-1 voice adapter translates your draft completely into the author's natural cadence while enforcing `K=4` deterministic 100% anchor recall and zero invented links, handles, or numbers, returning `faithfulness` telemetry alongside the translated draft.
+- Optional `notes` (array of short factual bullets) remains supported for quick bullet-list drafting.
+
+## Pricing
+- First custom voice fine-tune: Free
+- Generation-2 polish retrain: 1 free per voice (included with every voice)
+- Additional custom voices & Generation 3+ retrains: $10 flat (~3 min training, zero downtime on retrain)
+- Drafting usage: $0.40 / 1M input tokens, $1.50 / 1M output tokens (32k max context window)
+- Self-host weight export: Talk to us
+
+---
+
+# Prosode Data Collection & Style Cloning Playbook
+
+Do not make users manually copy-paste 50 emails or articles. Use your existing browser, CLI, or file tools to collect a clean 20-200 sample corpus from data they already have.
+
+## Path A: Collect the User's Own Writing Automatically
+Ask the user which channel they want to train first, then collect ONLY text they personally wrote:
+
+1. **Email Sent Folder (Gmail, Outlook, Superhuman, Instantly, PlusVibe)**
+   - Open the user's already-authenticated webmail in a browser (never bypass logins/2FA; pause and ask the user to sign in if needed).
+   - Navigate to **Sent** (or filter by outbound replies), open 25-100 sent messages, and extract only the user's own reply body.
+   - Prosode's cleanroom automatically strips quoted reply tails (`On ... wrote:`, `> ...`, `-----Original Message-----`) and mobile signatures (`Sent from my iPhone`).
+   - If the user has a Gmail/Outlook MCP or `.mbox` / `.csv` export, read sent bodies directly from there.
+
+2. **LinkedIn Sent Messages & Posts**
+   - In the user's logged-in browser, open LinkedIn **Messaging** (collect only outgoing messages authored by the user, skipping 1-word reactions) or **Profile -> Activity -> Posts** (collect original posts, skipping pure reposts without commentary).
+   - Keep LinkedIn DMs (`cold_email` or `general`) separate from public LinkedIn posts (`x_post` or `article`).
+
+3. **X / Twitter Posts & Replies**
+   - Collect 30-150 original posts or substantive threads from the user's profile (or X archive export). Skip retweets, links-only posts, and 1-3 word replies.
+
+4. **Local Repos, Markdown, Substack, Medium, Notion**
+   - Scan local `.md`/`.mdx` directories, blog archives, or RSS feeds for 20-150 clean paragraphs/sections written by the user.
+
+## Path B: Clone an Editorial Style You Admire (For Your Own Business)
+You can also clone the rhythm and restraint of any public website, engineering blog, newsletter, or product changelog the user admires, then apply that voice to their own original business writing:
+
+1. Ask the user for 1 or more public URLs (e.g., an engineering blog, company newsroom, founder essay archive, or changelog).
+2. Discover 20-150 public article URLs via `sitemap.xml`, RSS/Atom feed, or browsing the archive page.
+3. Fetch each page (HTTP fetch or headless browser), extract ONLY main article body prose (drop nav bars, footers, cookie banners, author bios, customer testimonials/quotes, and code-only blocks), and chunk long essays into clean 120-350 word passages.
+4. Run `preview_cleanroom` to confirm clean sample count and zero leftover quotes/boilerplate.
+5. Call `train_voice` with a descriptive slug like `prosode_editorial_style` or `prosode_changelog_style`.
+6. When drafting later with `draft_in_voice`, write the complete, 100%-accurate `source_text` containing the user's own original business facts, numbers, names, URLs, and `@handles`. Prosode translates your draft 1-to-1 into the admired sentence rhythm and tone with 100% anchor recall and zero invented facts.
+
+## Quality Checklist Before Calling `train_voice`
+- One channel/style per model (never mix 40-word email replies with 1,500-word essays).
+- Target 20-100+ clean samples (minimum 5 enforced by API).
+- Always run `preview_cleanroom` first and inspect `kept_count` + `drop_reasons`.
+
+---
+
+# Technical Blog & Guides (Full Text)
+
+## How to Fine-Tune AI on Your Writing Style in 3 Minutes
+URL: https://prosode.dev/blog/fine-tune-ai-on-your-writing-style | Markdown: https://prosode.dev/blog/fine-tune-ai-on-your-writing-style.md | Category: Guides | Published: 2026-12-06
+
+**TL;DR:** To fine-tune AI on your writing style, collect 20 to 200 unedited emails, posts, or articles and train a private LoRA adapter on pure pre-RLHF base weights like Qwen3.5-9B-Base. On Prosode, training takes about 3 minutes, your first voice and $1 in credits are free, and you can use it directly in Claude, Cursor, or via API.
+
+### Why Prompting Fails to Capture Real Writing Cadence
+
+One simple approach is for writers to paste the relevant excerpts from their style guide, or even examples of well-written work, into the chat prompt at the top of the document. But this only works for very short prompts. If you try writing longer, by the third or fourth sentence, the model has forgotten the first two. The instructions in the prompt collide with the facts and context that are already in the prompt, creating a conflict the model has to resolve. Instead of following the instructions, the model reverts to its default training to be polite, balanced, and safe, which often means blandly restating what everyone already knows.
+
+Another approach is to train the model to write in your style by fine-tuning it on examples of your work. This works by updating the token probabilities in a LoRA adapter, effectively encoding aspects of your voice such as average sentence length, preferred transitions, willingness to be blunt, and more. This removes the need to include instructions telling the model to write in your voice (which might otherwise total 1,500 to 3,000 tokens) so the context budget can be spent on facts, references, and numbers.
+
+### Step 1: Curate 20 to 200 Clean Human Writing Samples
+
+The voice adapter largely mirrors what you feed it. That makes dataset hygiene more important than raw volume. Gather 20 to 200 real pieces you wrote yourself (single-channel examples include sent emails, technical memos, or posted forum threads). Keep channels separate when your writing style shifts sharply between them. Aim for your own writing captured before heavy AI editing, and strip quoted reply chains or auto-appended email signatures so the model learns your voice, not the scaffolding around it. Avoid fabricating examples or keeping one-word replies. Before training starts, run the Zero-Orphan Cleanroom dry run at https://prosode.dev/app or via the `preview_cleanroom` MCP tool so you can inspect which samples pass and which fragments get filtered out. The adapter should capture how you actually write now, not a committee-edited version of it. You can always refine it later.
+
+*Recommended sample targets and cleanup rules by writing channel*
+
+| Writing Channel | Target Samples | Best Source Material | Remove Before Training |
+| --- | --- | --- | --- |
+| Sent Emails | 40 to 150 | Substantive customer, team, or investor replies | Quoted threads, signatures, legal footers, one-liners |
+| Newsletters and Essays | 20 to 60 | Published articles and technical memos you authored | Subscribe CTAs, sponsor blocks, guest sections |
+| Short Social Posts | 50 to 200 | Standalone posts with complete arguments | Orphan replies, screenshot callouts, thread pointers |
+| Product Changelogs | 20 to 80 | Release notes and engineering announcements | Auto-generated commit logs, broken link stubs |
+
+### Step 2: Train a Private Voice Model on Pre-RLHF Base Weights
+
+The checkpoint you start from is the real lever: it determines whether a model sounds genuinely human or still carries chatbot tells. Instruct models undergo heavy RLHF training, which teaches them to write prose that feels uniform and diplomatic, the hallmark of a chatbot. Even when we fine-tune with LoRA on an instruct checkpoint, the traces of this assistant training remain visible when pushed.
+
+The crux of Prosode is training a private LoRA directly on pure pre-RLHF Qwen3.5-9B-Base weights. With as little as 20 (and as much as 200) human-written samples, your corpus controls the model's stylistic prior.
+
+You can upload your corpus to https://prosode.dev/app, or call the `train_voice` MCP tool from the command line. Prosode runs the job on a dedicated cloud GPU and hosts the resulting adapter privately in your workspace across a 32k token context window. Each training run produces a separate isolated adapter, so you can test multiple voices and styles before committing to one. Full training finishes in about 3 minutes.
+
+### Step 3: Refine With a Free Gen-2 Polish Retrain
+
+The output of a first adapter captures much of the rhythm (85-90%), but real drafting has all sorts of subtle edge cases that fall through the cracks. Perhaps the closing line feels too formal on a given piece, or you have a technical abbreviation you never use, or a paragraph break you consistently tighten into a single sentence. All of these should become training signal for a second pass.
+
+To that end, treat the output of the first adapter and your real edits as paired training examples, then run a polish retrain. This way, your real edits become the training signal that locks in your preferences.
+
+When you revise a draft in Prosode's web studio or log corrections via the `save_voice_edit` MCP tool, Prosode stores those before-and-after pairs in your private workspace. Every Prosode voice includes 1 free Gen-2 polish retrain that merges your original corpus with your saved edits in about 3 minutes with zero downtime, keeping your existing voice slug live throughout the update.
+
+### Step 4: Write Everywhere via MCP or OpenAI-Compatible API
+
+Connect Prosode's remote Streamable HTTP MCP server at https://prosode.dev/v1/mcp inside Claude Code, Codex CLI, or Cursor. Authentication uses zero-key Browser OAuth 2.1 with PKCE: sign in once in your browser, with no static secrets stored in local JSON configs. Your frontier assistant handles research and fact-checking, delegating 1-to-1 voice translation to Prosode.
+
+For scripts or custom apps, create a `prs_live_...` Bearer API key at https://prosode.dev/app and call https://prosode.dev/v1/draft or the OpenAI-compatible https://prosode.dev/v1/chat/completions endpoint. Your first custom voice is free, along with $1 in drafting credits and 1 free Gen-2 polish retrain. Additional channel voices cost $10 flat each, and ongoing inference bills at $0.40 per 1M input tokens and $1.50 per 1M output tokens.
+
+*Connect via zero-key OAuth 2.1 MCP or call the HTTP draft endpoint directly*
+
+```bash
+# 1. Zero-key Browser OAuth 2.1 MCP setup (Claude Code or Codex CLI)
+claude mcp add --transport http prosode https://prosode.dev/v1/mcp
+codex mcp add prosode --url https://prosode.dev/v1/mcp
+
+# 2. Direct HTTP 1-to-1 voice translation (Bearer API key from https://prosode.dev/app)
+curl -sS https://prosode.dev/v1/draft \
+  -H "Authorization: Bearer prs_live_your_api_key" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "founder_updates",
+    "source_text": "We shipped v2.4 on Tuesday, cutting p95 query latency from 420ms to 118ms across all EU workspaces. Full rollout notes are at https://prosode.dev/app."
+  }'
+```
+
+### Frequently Asked Questions
+
+**Q: How long does it take to fine-tune AI on my writing style?**
+A: On Prosode, training a private LoRA voice adapter on 20 to 200 clean writing samples takes roughly 3 minutes on a dedicated cloud GPU from upload to live inference. That timeline includes Zero-Orphan Cleanroom filtering and adapter packaging, and your included free Gen-2 polish retrain also runs in about 3 minutes with zero downtime.
+
+**Q: How much does it cost to train a personal writing model?**
+A: Your first custom voice on Prosode is completely free and includes $1 in drafting credits plus 1 free Gen-2 polish retrain. Each additional channel or brand voice costs $10 flat and also includes 1 free Gen-2 polish retrain. Ongoing inference across a 32k context window costs $0.40 per 1M input tokens and $1.50 per 1M output tokens.
+
+**Q: Do I need GPU hardware or Python code to fine-tune my voice?**
+A: No. Prosode manages text cleanup, dedicated cloud GPU training on pure pre-RLHF Qwen3.5-9B-Base weights, and serverless multi-adapter hosting end to end. You can train and draft from https://prosode.dev/app, connect Claude or Cursor over zero-key Browser OAuth 2.1 MCP at https://prosode.dev/v1/mcp, or call the OpenAI-compatible HTTP API with a prs_live_... key.
+
+---
+
+## Fine-Tuning vs System Prompts for Brand Voice (2026 Guide)
+URL: https://prosode.dev/blog/fine-tuning-vs-system-prompts-brand-voice | Markdown: https://prosode.dev/blog/fine-tuning-vs-system-prompts-brand-voice.md | Category: Comparison | Published: 2026-12-06
+
+**TL;DR:** System prompts work for quick tone adjustments, but they burn input tokens and drift back into generic AI phrasing on longer drafts. Fine-tuning a private voice adapter on 20 to 200 real samples bakes rhythm and vocabulary into pre-RLHF base weights, cutting prompt bloat while delivering consistent voice across a 32k context window.
+
+### How System Prompts, RAG, and Fine-Tuning Handle Style
+
+Teams building writing workflows typically test three orthogonal mechanisms: system prompts, RAG, and fine-tuning. Each solves a distinct layer of the problem, and confusion between these layers is the root cause of most brand-voice failures.
+
+System prompts inject declarative instructions into every turn. These work well for coarse-grained constraints (like keeping responses under 120 words or using American spelling), where the rule is easy for the model to check and follow.
+
+RAG dynamically fetches relevant facts and context for each query, then tasks the model to use them as a grounding signal for the response. This matches how humans stay accurate by leaning on reference material rather than memory.
+
+Fine-tuning updates model weights through a private LoRA adapter so cadence, syntax, and lexical restraint become default behavior rather than fragile rules competing for attention. Passing live facts via context or RAG across Prosode's 32k token window while a pre-RLHF voice adapter handles phrasing keeps both layers clean.
+
+*Comparison of System Prompts, RAG, and Pre-RLHF Fine-Tuning for Brand Voice*
+
+| Dimension | System Prompts | RAG Few-Shot Retrieval | Prosode Pre-RLHF Fine-Tuning |
+| --- | --- | --- | --- |
+| Setup Time | 5 to 30 minutes of manual tuning | Hours for chunking and vector indexing | ~3 minutes on 20 to 200 real samples |
+| Repeated Input Overhead | 1,500 to 3,500 tokens per call | 2,000 to 6,000 retrieved tokens per call | 0 style-guide tokens; send only task brief |
+| Drift Past 400 Words | High; reverts to default assistant syntax | Moderate; copies structure, leaks chat tone | Low; cadence encoded in base-model LoRA weights |
+| Best Layer to Own | One-off format or length constraints | Live product facts, docs, and CRM notes | Repeatable brand rhythm and vocabulary |
+| Cross-Tool Portability | Copy-pasted across apps; goes stale fast | Tied to custom retrieval backend | Single private voice via MCP or HTTP API |
+
+### Where Prompt-Only Voice Profiles Break Down
+
+The most common use of prompt engineering is building brand guidelines to keep writing consistent with a company's voice. But these guidelines often fail in practice. Additional rules and constraints compete for attention with the source material itself. If you try to fit a 2,000-token persona and a 4,000-token report into the same context window, the model has to prioritize between them. It might follow the brand voice closely for the first paragraph or two, then gradually drift back toward its default style as the draft gets longer.
+
+Some teams try mitigating this with negative word lists to block specific phrases, which looks tidy because it doesn't require rewriting the guide. Even then, the model simply swaps out blocked clichés for adjacent synonyms that carry the same connotations and follow the same symmetrical sentence structure.
+
+Because underlying RLHF weights heavily reward that polite, balanced cadence, senior editors end up rewriting half the draft by hand, erasing the speed and consistency the workflow promised.
+
+### Why Pre-RLHF Fine-Tuning Solves Brand Voice Drift
+
+The training protocol is deliberately simple. First, remove any prior assistant training from your starting weights. An organization's writing should reflect its values and voice, not the imprint of a general-purpose chatbot. Second, avoid fine-tuning chat-aligned checkpoints. These have already been optimized for conversational polish through thousands of hours of reinforcement learning from human feedback (RLHF), making them difficult to steer away from chat behavior. Instead, Prosode trains private LoRAs using a 3-minute cloud GPU pipeline applied directly to pure pre-RLHF Qwen3.5-9B-Base weights. Because those base weights never underwent chatbot tone flattening, feeding 20 to 200 real human-written documents defines the voice cleanly.
+
+As your team works with the new voice, real workflows will surface edge cases and sharpen your style. Every Prosode voice also includes 1 free Gen-2 polish retrain: feed approved human revisions back into your private adapter with zero downtime, continuously improving your model while it stays live.
+
+### Cost and Latency Math at Scale
+
+The real cost of system prompts does not show up on a single test run. In practice, every API call pays a recurring token tax for style instructions that never change.
+
+When the brief itself is long, that overhead adds up fast. Resending a 2,500-token brand guide and examples across 10,000 monthly drafts burns 25 million extra input tokens before the model reads a single line of the actual brief. On frontier APIs where input tokens cost around $3.00 per 1M and output tokens cost $15.00 per 1M, that prompt overhead compounds alongside higher generation fees and slower latency.
+
+With a fine-tuned Prosode voice adapter, you send only the concise factual brief and optional reference context up to 32k tokens, billed at $0.40 per 1M input tokens and $1.50 per 1M output tokens. Your first voice plus $1 in credits is free, and extra brand voices cost $10 flat. For research-heavy pieces, you can verify facts in Claude or Cursor, then call Prosode over Browser OAuth 2.1 MCP at https://prosode.dev/v1/mcp to render the final prose in your exact voice.
+
+*Monthly token cost math (600 output tokens and 350 brief input tokens per draft)*
+
+| Monthly Volume | Prompted Frontier API (2,500-tok style prompt @ $3/$15 per 1M) | Prosode Fine-Tuned Voice (0 style prompt @ $0.40/$1.50 per 1M) | Monthly Inference Savings |
+| --- | --- | --- | --- |
+| 1,000 drafts | $17.55 ($8.55 input + $9.00 output) | $1.04 ($0.14 input + $0.90 output) | $16.51 (94.1% lower) |
+| 5,000 drafts | $87.75 ($42.75 input + $45.00 output) | $5.20 ($0.70 input + $4.50 output) | $82.55 (94.1% lower) |
+| 10,000 drafts | $175.50 ($85.50 input + $90.00 output) | $10.40 ($1.40 input + $9.00 output) | $165.10 (94.1% lower) |
+
+### Frequently Asked Questions
+
+**Q: Is fine-tuning better than system prompts for writing style?**
+A: System prompts are useful for quick one-off formatting rules, but fine-tuning wins decisively on repeatable emails, essays, and brand copy. Training a private LoRA adapter on 20 to 200 real samples encodes cadence directly into pre-RLHF Qwen3.5-9B-Base weights, preventing mid-draft voice drift while removing thousands of repeated prompt tokens per call.
+
+**Q: Can I combine Claude or GPT reasoning with a fine-tuned voice model?**
+A: Yes. Connect Prosode over zero-key Browser OAuth 2.1 MCP at https://prosode.dev/v1/mcp in Claude or Cursor, or chain API calls via https://prosode.dev/v1/draft. Your frontier model handles codebase inspection, research, and factual verification, then passes complete source_text to your private Prosode voice for 1-to-1 stylistic translation across a 32k context window.
+
+**Q: Does RAG replace fine-tuning for brand voice?**
+A: No. RAG and fine-tuning solve complementary problems. RAG injects current facts, pricing, and customer context into the prompt window, whereas fine-tuning modifies token-level style probabilities so the generated prose naturally mirrors your sentence length, openings, and vocabulary without imitating generic RLHF assistant cadence.
+
+---
+
+## Why ChatGPT Sounds Like AI: RLHF vs Pre-RLHF Base Models
+URL: https://prosode.dev/blog/why-ai-sounds-like-ai-rlhf-vs-base-models | Markdown: https://prosode.dev/blog/why-ai-sounds-like-ai-rlhf-vs-base-models.md | Category: Engineering | Published: 2026-12-06
+
+**TL;DR:** ChatGPT and other chat models sound like AI because RLHF post-training prunes stylistic diversity in favor of polite, symmetrical, lowest-common-denominator prose rewarded by human raters. Fine-tuning directly on pure pre-RLHF base weights such as Qwen3.5-9B-Base bypasses those ingrained assistant tics so a model learns your authentic rhythm cleanly.
+
+### What RLHF Actually Does to Prose Distribution
+
+Pre-trained language models absorb a wide range of authentic human prose during pretraining. The next-token prediction stage is remarkably diverse, drawing from a vast array of sources written by different people. But by the time we get to post-training (which includes both supervised fine-tuning, or SFT, and reinforcement learning with human feedback, or RLHF), that stylistic variety takes a sharp hit.
+
+Both SFT and RLHF train using comparisons from crowd-raters who are shown two answers a model gave to a particular question. People make their preference known in roughly thirty seconds, which is not enough time to evaluate subtle nuance or individuality. What it reliably rewards is tidiness, comprehensiveness, and politeness. After post-training, models compress sentence length into a narrower mid-range and reach for hedge clauses whenever they make direct claims.
+
+*How RLHF post-training distorts prose compared to pre-RLHF base fine-tuning*
+
+| RLHF Prose Artifact | Why Preference Raters Reward It | Behavior on Pre-RLHF Base Fine-Tune |
+| --- | --- | --- |
+| Contrast triplets (not just X, but Y) | Reads polished and emphatic during quick skims | Appears only if present in your 20 to 200 samples |
+| Uniform 16 to 22 word sentences | Feels smooth and safe to general annotators | Preserves sharp 5-word punches beside long clauses |
+| Diplomatic hedge openers | Avoids sounding abrupt or opinionated | Matches your real opening directness immediately |
+| Upbeat summary wrap-ups | Signals completeness on evaluation rubrics | Stops cleanly when your argument finishes |
+
+### Why Fine-Tuning an Instruct Model Still Leaks AI-Speak
+
+Many engineering teams run into this the hard way: they collect 100 clean company articles, run a LoRA fine-tune on a popular instruct checkpoint, and wonder why the drafts still read like a chatbot in a light costume.
+
+An instruct checkpoint already sits in a deep basin of attraction. SFT and RLHF alignment have carved out massive basins that pull syntax back toward polite, uniform assistant templates. A small LoRA adapter trained on a few dozen documents shifts surface vocabulary, yet it cannot overwrite those base weights.
+
+Layering a negative prompt on top only blocks a handful of individual words, maybe ten overused verbs. That leaves pacing, clause symmetry, and synthetic transition patterns intact. As soon as you feed an unfamiliar topic or ask for a 600-word draft, the instruct prior takes back over and leaks AI-speak onto the page.
+
+### The Case for Pure Pre-RLHF Base Weights (Qwen3.5-9B-Base)
+
+Starting from pure pre-RLHF base weights addresses the attractor problem at the root. Qwen3.5-9B-Base was never optimized for chatbot preferences, and that is precisely what makes it useful here: by retaining broad stylistic entropy from web-scale pre-training, it does not fight your voice with an entrenched assistant persona.
+
+When you attach a private LoRA adapter directly to Qwen3.5-9B-Base and train on 20 to 200 real human documents, those samples become the sole stylistic target for how instructions map to finished prose. Prosode builds its voice pipeline on Qwen3.5-9B-Base for this exact reason.
+
+Upload 20 to 200 cleaned emails, memos, or essays, and a dedicated cloud GPU finishes training in roughly 3 minutes. At inference time, each private adapter serves a 32k token context window and operates as a 1-to-1 voice translator, preserving every exact fact, number, and link while rendering sentences in your natural rhythm.
+
+### How to Test Whether a Voice Model Escaped AI-Speak
+
+How stiff is the stiffness? How much does it matter? Can we measure it quantitatively? How do we know this isn't just a one-off artifact of one model, one task, and one evaluation setup?
+
+These are fair questions, and we can answer them concretely, starting with measurement. The simplest way to measure sentence-length stiffness is to compute the standard deviation of sentence length across a 400-word draft. Humans write with real variation, mixing brief four-word claims with 30-word analytical sentences, whereas RLHF prose clusters tightly around 18 words. Check whether the first and last sentences look out of place (such as a synthetic greeting or tidy moralizing close). Compare punctuation density to your real sent folder, then run a blind test: mix two model drafts with two real, unedited pieces and ask a colleague who reads your work to pick out which ones you wrote.
+
+If any of these tests catch residual stiffness, log your human edits and run Prosode's included 1 free Gen-2 polish retrain. That second pass tightens the statistical match in another 3 minutes without rebuilding your dataset from scratch.
+
+*Four-point audit to verify a voice model escaped RLHF flatness*
+
+| Audit Signal | Typical RLHF Chat Output | Target Pre-RLHF Voice Output | Verification Method |
+| --- | --- | --- | --- |
+| Sentence Length Spread | Narrow band (14 to 24 words) | Matches writer variance (4 to 35+ words) | Compare std dev against 20 real samples |
+| Opening Directness | Warm throat-clearing preamble | Drops straight into the core point | Inspect first 15 words across 10 prompts |
+| Closing Habit | Formulaic summary or upbeat CTA | Ends cleanly on the final concrete fact | Check last sentence of 10 cold test drafts |
+| Blind Peer Review | Flagged as AI within 10 seconds | Indistinguishable from manual draft | 2 real + 2 generated blind shuffle test |
+
+### Frequently Asked Questions
+
+**Q: Why do different AI models all share the same recognizable tone?**
+A: Major labs run similar SFT and RLHF preference-optimization pipelines designed to reward polite, comprehensive, low-risk assistant answers. That shared optimization target prunes stylistic diversity and causes mode collapse, converging different models onto the same symmetrical sentence cadence, diplomatic hedges, and predictable transitions.
+
+**Q: Why does Prosode train on Qwen3.5-9B-Base instead of an Instruct model?**
+A: Pure pre-RLHF Qwen3.5-9B-Base weights do not carry baked-in chatbot clichés or reward-model flattening. Fine-tuning a private LoRA adapter directly on base weights lets your 20 to 200 real writing samples define the model's complete stylistic prior in about 3 minutes without fighting an existing assistant persona.
+
+**Q: Can a base-model fine-tune still follow writing instructions accurately?**
+A: Yes. Prosode pairs structured task briefs and source_text with your authentic prose across a 32k token context window, acting as a 1-to-1 voice translator. The adapter follows factual constraints accurately, preserves exact numbers, dates, and URLs, and outputs your natural cadence without lapsing into generic assistant-speak.
+
+---
+
+## Connect a Private Writing Voice to Claude and Cursor via MCP
+URL: https://prosode.dev/blog/mcp-server-writing-style-claude-cursor | Markdown: https://prosode.dev/blog/mcp-server-writing-style-claude-cursor.md | Category: Engineering | Published: 2026-12-06
+
+**TL;DR:** Prosode exposes your fine-tuned writing voice as a remote Model Context Protocol server at https://prosode.dev/v1/mcp using Browser OAuth 2.1. Instead of pasting style prompts or managing static secrets, Claude Desktop, Claude Code, and Cursor authenticate in a browser and delegate drafting directly to your private Qwen3.5-9B-Base voice model.
+
+### Why MCP Beats Copy-Pasting Voice Prompts Between Apps
+
+Over the course of a day, most developers and founders write inside half a dozen surfaces: code editors, terminal agents, chat workspaces, and issue trackers. Copy-pasting a persona prompt across every tool breaks down almost immediately. One client carries an out-of-date tone guide, another truncates your examples to fit repository context, and chat windows still fall back on familiar RLHF phrasing whenever you ask for a release note, PR summary, or customer email.
+
+This fragmentation makes it hard to keep voice quality consistent.
+
+The Model Context Protocol (MCP) gives every frontier client a single source of truth. Your frontier assistant (Claude or Cursor) inspects git diffs, reads local repository files, and assembles exact facts, benchmark numbers, and URLs. Once the facts are verified, the client calls Prosode's `draft_in_voice` tool to translate that complete `source_text` 1-to-1 through your private Qwen3.5-9B-Base LoRA adapter across a 32k token window.
+
+### How Remote MCP With Browser OAuth 2.1 Works
+
+Historically, when developers needed tool access, they had to run a local Node server or Docker bridge, then paste a long-lived API key into a plaintext JSON config. Prosode hosts a managed Streamable HTTP MCP server at https://prosode.dev/v1/mcp that eliminates that local runtime friction while keeping access scoped and auditable.
+
+When an MCP client first discovers Protected Resource Metadata (RFC 9728), it reads Authorization Server Metadata (RFC 8414), registers dynamically (RFC 7591), and opens your default browser for OAuth 2.1 PKCE (S256) sign-in to approve workspace access. The client receives scoped 30-day access tokens and 90-day rotating refresh tokens, so no static secret sits in local dotfiles. For headless CI pipelines or direct scripts, Prosode also supports `prs_live_...` Bearer API keys created at https://prosode.dev/app.
+
+*Prosode Remote Streamable HTTP MCP and OAuth 2.1 technical specification*
+
+| Component | Endpoint or Value | Purpose |
+| --- | --- | --- |
+| Streamable HTTP MCP URL | https://prosode.dev/v1/mcp | Primary JSON-RPC 2.0 endpoint for all 10 voice tools |
+| Protected Resource Metadata | https://prosode.dev/.well-known/oauth-protected-resource | RFC 9728 discovery returning resource and auth server |
+| Authorization Server Metadata | https://prosode.dev/.well-known/oauth-authorization-server | RFC 8414 metadata for OAuth 2.1 + PKCE S256 and DCR |
+| OAuth Scopes & Token TTLs | mcp:tools voices:read voices:write draft:write | 30-day access tokens with 90-day rotating refresh tokens |
+| Headless / CI Auth Fallback | Authorization: Bearer prs_live_... | API keys generated at https://prosode.dev/app for scripts |
+
+### Step-by-Step Setup for Claude Desktop and Claude.ai
+
+You can connect Claude in under 30 seconds with no local dependencies, no containers, and no static secrets to manage.
+
+Go to Settings in Claude Desktop or Claude.ai, navigate to Connectors (or Remote MCP Servers), and paste https://prosode.dev/v1/mcp. Complete the Browser OAuth 2.1 sign-in, and Claude discovers and loads Prosode's workspace tools automatically.
+
+If you prefer working from the terminal in Claude Code or Codex CLI, a single CLI command registers the remote Streamable HTTP server and launches the PKCE browser flow automatically.
+
+Once authenticated, Claude exposes Prosode's tools including `list_voices`, `preview_cleanroom`, `train_voice`, `draft_in_voice`, `save_voice_edit`, and `retrain_voice`. Ask Claude to assemble the factual `source_text` with every exact date, metric, and link, then invoke `draft_in_voice` against your voice slug across the full 32k token context window.
+
+### Step-by-Step Setup for Cursor and Developer Workflows
+
+Add Prosode to your Cursor workspace or global MCP config by pointing an HTTP server entry at https://prosode.dev/v1/mcp (no authorization header is needed). On the first connection, Cursor handles the OAuth 2.1 browser flow for you and exposes your private voices inside Agent chat.
+
+Ask Cursor to call `list_voices` to see the slugs of the voices available in your workspace, then call `get_account_status` to confirm your free first voice and $1 starting credit.
+
+This setup turns daily developer writing into a one-step loop inside your editor. Ask Cursor to inspect the last twenty git commits, summarize every breaking change and benchmark result, and translate it through your changelog or founder voice. Whenever you tweak a sentence before publishing, call `save_voice_edit` so your corrections feed directly into your included 1 free Gen-2 polish retrain.
+
+*Zero-key OAuth 2.1 MCP setup for Claude Code, Codex CLI, and Cursor*
+
+```bash
+# Claude Code: registers Streamable HTTP MCP and launches Browser OAuth 2.1
+claude mcp add --transport http prosode https://prosode.dev/v1/mcp
+
+# Codex CLI: registers remote MCP with automatic browser PKCE sign-in
+codex mcp add prosode --url https://prosode.dev/v1/mcp
+
+# Cursor (.cursor/mcp.json): zero-key remote HTTP server entry
+cat <<'EOF' > .cursor/mcp.json
+{
+  "mcpServers": {
+    "prosode": {
+      "type": "http",
+      "url": "https://prosode.dev/v1/mcp"
+    }
+  }
+}
+EOF
+```
+
+### Frequently Asked Questions
+
+**Q: What is the Prosode remote MCP server URL?**
+A: Prosode's remote Streamable HTTP MCP endpoint is https://prosode.dev/v1/mcp. It supports zero-key Browser OAuth 2.1 with PKCE (S256) via RFC 9728, RFC 8414, and RFC 7591 discovery for Claude Desktop, Claude Code, Codex CLI, and Cursor, as well as prs_live_... Bearer keys for headless environments.
+
+**Q: Do I need to run a local Docker container or Node script for Prosode MCP?**
+A: No. Prosode hosts a managed remote Streamable HTTP MCP server at https://prosode.dev/v1/mcp, so you do not install local bridge packages, manage background daemons, or paste static API secrets into local config files. Add the URL in Claude or Cursor and complete the browser OAuth sign-in once.
+
+**Q: How is usage billed when calling my voice model over MCP?**
+A: Your first private voice on Prosode is free and includes $1 in drafting credits plus 1 free Gen-2 polish retrain. Additional channel voices cost $10 flat each, and inference over MCP or the HTTP API bills identically at $0.40 per 1M input tokens and $1.50 per 1M output tokens across a 32k context window.
+
+---
+
+## How to Train a Private AI Model on Your Sent Gmail Emails
+URL: https://prosode.dev/blog/train-ai-on-sent-gmail-emails | Markdown: https://prosode.dev/blog/train-ai-on-sent-gmail-emails.md | Category: Playbooks | Published: 2026-12-06
+
+**TL;DR:** To train an AI on your sent Gmail emails, export 20 to 200 real messages you wrote, strip signatures, disclaimers, and quoted thread history, and fine-tune a private voice model on pre-RLHF base weights. Prosode completes training in about 3 minutes with your first voice and $1 in credits free.
+
+### Why Your Sent Folder Is the Highest-Signal Voice Dataset
+
+Gmail's Sent folder holds the unvarnished record of your professional communications: raw, unedited messages written at the moment of sending. What people say about their communication style often differs from what is actually in their emails; a person who describes themselves as formal might send terse two-line updates in their Sent folder, while someone who claims to write casually might turn crisp and direct under deadline pressure. True communication habits reveal themselves in whether you open with a greeting or jump straight to the point, how you pivot from bad news to next steps, whether your sentences run long or stay tight, and how you sign off. For a balanced view of your work scenarios, we recommend 40 to 150 sent emails (right inside the 20 to 200 sample sweet spot): enough to cover customer support replies, quick teammate updates, and investor threads, without relying on static brand PDFs that claim how you write instead of showing it.
+
+### How to Clean Sent Emails Before Training
+
+Raw Gmail exports carry heavy structural noise that will silently corrupt a voice adapter if left untouched. Cleaning them requires a few straightforward steps.
+
+First, extract only your own individual messages from threaded conversations. Gmail includes quoted incoming messages from other people in each reply, along with headers like `On Tue, ... wrote:`, auto-appended signatures, and calendar invitation links. You should also strip corporate legal footers, tiny one-word replies like "Sounds good!", and any AI-edited messages drafted with ChatGPT or Gemini, which reintroduce RLHF clichés.
+
+Second, use Google Takeout to export only the Sent label in `.mbox` format, then run a local Python script to strip reply chains, signatures, and fragments below 40 words. Before training, run the cleaned JSON through Prosode's Zero-Orphan Cleanroom dry run at https://prosode.dev/app or via the `preview_cleanroom` MCP tool to confirm every surviving sample is pure text written by you.
+
+*Clean a Gmail Takeout Sent.mbox export into 20 to 200 pure training samples*
+
+```python
+import json, mailbox, re
+
+QUOTE_SPLIT = re.compile(r"(?m)^On .+ wrote:$|^-----\s*Original Message")
+SIG_SPLIT = re.compile(r"(?m)^--\s*$|^Sent from my ")
+
+def clean_body(raw: str) -> str:
+    text = QUOTE_SPLIT.split(raw)[0]
+    text = SIG_SPLIT.split(text)[0]
+    lines = [ln for ln in text.splitlines() if not ln.lstrip().startswith(">")]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+
+samples = []
+for msg in mailbox.mbox("Sent.mbox"):
+    if msg.is_multipart():
+        part = next((p for p in msg.walk() if p.get_content_type() == "text/plain"), None)
+        raw = part.get_payload(decode=True).decode("utf-8", errors="ignore") if part else ""
+    else:
+        raw = msg.get_payload(decode=True).decode("utf-8", errors="ignore")
+    body = clean_body(raw)
+    if 40 <= len(body.split()) <= 450:
+        samples.append(body)
+
+with open("clean_sent_emails.json", "w", encoding="utf-8") as f:
+    json.dump(samples[:150], f, indent=2)
+```
+
+### Training Your Email Voice on Prosode in 3 Minutes
+
+Once you have 20 to 200 cleaned messages ready, all written in your own voice, there are two ways to start training.
+
+You can upload your JSON directly at https://prosode.dev/app or call the `train_voice` MCP tool from your command line. Either way, provide a channel slug such as `founder_email` to reference this voice going forward.
+
+Prosode takes care of the rest. Cloud GPU fine-tuning takes about 3 minutes and builds an isolated private LoRA adapter on pure pre-RLHF Qwen3.5-9B-Base weights. Your first voice is free with $1 in drafting credits included, and additional channel voices cost $10 flat each.
+
+Because every Prosode adapter serves a full 32k token context window, you can pass an entire multi-message incoming email thread plus deal or support notes at inference time. The model reads the thread history and drafts the reply in your authentic email cadence without stiff greetings or eager assistant sign-offs.
+
+### Connecting Your Email Voice to Daily Workflows
+
+For everyday inbox triage in Claude Desktop, Claude Code, or Cursor, connect Prosode's remote Streamable HTTP MCP server at https://prosode.dev/v1/mcp. It uses zero-key Browser OAuth 2.1, so you sign in once in your browser without storing static keys in local configs.
+
+Paste the incoming thread, note the exact decision you want communicated, and have your assistant call `draft_in_voice` against your email voice slug.
+
+If you build custom Gmail add-ons, Raycast shortcuts, or triage scripts, create a `prs_live_...` Bearer API key at https://prosode.dev/app and pass it in the `Authorization: Bearer ...` header when calling https://prosode.dev/v1/chat/completions or https://prosode.dev/v1/draft.
+
+Both routes bill at $0.40 per 1M input tokens and $1.50 per 1M output tokens, so your free $1 credit covers hundreds of real replies. After sending your first batch, log manual tweaks with `save_voice_edit` and run your included 1 free Gen-2 polish retrain.
+
+*Draft a context-aware email reply via Prosode's OpenAI-compatible HTTP API*
+
+```bash
+curl -sS https://prosode.dev/v1/chat/completions \
+  -H "Authorization: Bearer prs_live_your_api_key" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "founder_email",
+    "messages": [
+      {
+        "role": "system",
+        "content": "Incoming thread from Maya: Can we move the onboarding review from Thursday 2pm PT to Friday 10am PT and confirm whether SSO is included on the annual plan?"
+      },
+      {
+        "role": "user",
+        "content": "Confirm Friday 10am PT works, send the updated invite later today, and confirm SAML SSO is included on the annual tier with no extra seat fee."
+      }
+    ]
+  }'
+```
+
+### Frequently Asked Questions
+
+**Q: How many sent Gmail emails do I need to train a voice model?**
+A: Between 20 and 200 clean, substantive sent emails is the ideal range, with 40 to 150 real messages hitting the sweet spot for email cadence. Quality and authentic human phrasing matter far more than exporting thousands of repetitive one-liners or noisy forwarded threads.
+
+**Q: Are my private emails shared with other users or public models?**
+A: No. Every Prosode voice trains as an isolated private LoRA adapter on pure pre-RLHF Qwen3.5-9B-Base weights scoped strictly to your workspace account. Your uploaded sent emails, context threads, and saved Gen-2 polish edits are never pooled into shared public models or exposed to other users.
+
+**Q: Should I include quoted replies from other people in my training emails?**
+A: No. Strip quoted incoming messages, reply headers like On Tue wrote:, auto-appended signatures, and legal disclaimers before training. Removing other people's text ensures your private adapter learns exclusively your own openings, sentence rhythm, and closing style across the 32k context window.
+
+---
+
+## Clone Your Founder Voice for Outbound Cold Emails With AI
+URL: https://prosode.dev/blog/ai-cold-email-voice-clone-outbound | Markdown: https://prosode.dev/blog/ai-cold-email-voice-clone-outbound.md | Category: Playbooks | Published: 2026-12-06
+
+**TL;DR:** Prospects delete AI-written cold emails within seconds because RLHF models overuse flattery, filler transitions, and predictable openers. Fine-tuning a private Qwen3.5-9B-Base voice model on 20 to 200 of your highest-reply founder emails captures your terse, direct rhythm and runs over an OpenAI-compatible API for $0.40 input and $1.50 output per 1M tokens.
+
+### Why Prospects Instantly Spot Prompted AI Cold Emails
+
+When a person reads an email, it takes a fraction of a second to decide whether to keep reading or archive it. Decision-makers skim email previews in under two seconds. Prompted chat models fail that filter immediately; they do not just write stiff copy, they trip the reader's spam radar in the first line.
+
+The cause is structural: commercial chat checkpoints undergo heavy reinforcement learning from human feedback (RLHF), which optimizes outputs against generic crowd-rater preferences. That pushes the token distribution into a single safe mode: polished but unoriginal. Cold emails lose personality, flattening into polite openers, hollow flattery, and symmetrical three-part pitches. Even when prompt rules forbid specific phrases like "I hope this finds you well," the underlying cadence and structure stay the same. Capturing real founder rhythm requires moving style out of prompts and into a private LoRA adapter trained on pure pre-RLHF Qwen3.5-9B-Base weights.
+
+*Prompted RLHF Chat Models vs. Fine-Tuned Qwen3.5-9B-Base Founder Voice for Outbound*
+
+| Dimension | Prompted Chat LLM (RLHF) | Prosode Private Voice (Qwen3.5-9B-Base) |
+| --- | --- | --- |
+| Opening line pattern | Polite greeting plus fabricated compliment | Matches founder's real direct opener habit |
+| Sentence cadence | Uniform 16 to 22 word balanced clauses | Natural burstiness learned from 20 to 200 emails |
+| Repeated style prompt overhead | 800 to 2,000 tokens per email request | Zero style brief needed; weights carry cadence |
+| Voice drift on follow-ups | Reverts to generic sales tone by step 2 | Consistent terse rhythm across full sequence |
+| Context window for research | Varies by provider tier | 32k tokens for full account notes and CRM fields |
+
+### Building a 20 to 200 Email Outbound Voice Dataset
+
+You need between 20 and 200 real human-written emails to train an outbound voice that reads like your own notes. Starting near the middle of that range and iterating from there works reliably. When curating your training data, prioritize the emails that actually earned replies.
+
+Cold openers (new threads you started), warm intros, and short follow-ups tend to work best. Leave out marketing newsletters, contractor drip templates, and messages drafted by chat assistants.
+
+Those automated and AI-drafted files dilute your genuine syntax with promotional phrasing and reintroduce the exact robotic cadence you are trying to eliminate.
+
+Aim for substantive notes between 40 and 180 words. Strip scaffolding metadata such as reply chains, signatures, meeting scheduler links, and legal disclaimers, while keeping lowercase subjects, short observations, and blunt closing questions intact.
+
+Once cleaned, Prosode trains your private LoRA adapter on dedicated cloud GPUs in about 3 minutes, and your first custom voice is free with $1 in drafting credit included.
+
+### Wiring a Fine-Tuned Voice Into Outbound Pipelines
+
+Once your founder voice adapter finishes its 3-minute training run, you can connect it directly to Clay, n8n, Zapier, or a simple Python script.
+
+Under the hood, the adapter runs behind Prosode's OpenAI-compatible HTTP API. Generate a `prs_live_...` Bearer API key at https://prosode.dev/app, point your OpenAI SDK at https://prosode.dev/v1, and pass your private voice slug in the `model` field. For structured 1-to-1 workflows where an enrichment step gathers exact account facts first, you can also post `source_text` directly to https://prosode.dev/v1/draft so every prospect detail, metric, and product name stays intact while the phrasing shifts into your founder cadence.
+
+The economics scale cleanly across large lists. Every voice provides a 32k token context window billed at $0.40 per 1M input tokens and $1.50 per 1M output tokens. At 1,000 input tokens and 200 output tokens per email, each personalized draft costs $0.0007, so 1,000 emails run $0.70 and 10,000 emails cost $7.00.
+
+*Generate founder-voice cold emails via Prosode's OpenAI-compatible HTTP API*
+
+```python
+import os
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="https://prosode.dev/v1",
+    api_key=os.environ["PROSODE_API_KEY"],  # prs_live_...
+)
+
+source_draft = (
+    "Hi Alex, saw your team just opened three backend roles for the billing migration. "
+    "We cut invoice reconciliation failures by 62% for a 40-person fintech last quarter "
+    "without touching their Stripe schema. Worth a 10-minute look Tuesday afternoon?"
+)
+
+response = client.chat.completions.create(
+    model="founder-outbound-v1",
+    messages=[{"role": "user", "content": source_draft}],
+)
+
+print(response.choices[0].message.content)
+```
+
+### Iterating Reply Tone With a Gen-2 Polish Retrain
+
+Even a strong first-generation voice benefits from real-world calibration before an outbound sprint. Generate 15 to 25 test emails across your prospect segments, including cold openers, polite bumps, and breakup notes, then edit any line that feels stiff, overly formal, or longer than you would type on a phone. Save your before-and-after edits in your Prosode workspace at https://prosode.dev/app, or via `POST https://prosode.dev/v1/voices/:id/edits`. Every Prosode voice includes 1 free Gen-2 polish retrain, whether it is your free first voice or an additional $10 flat rep voice.
+
+Triggering the Gen-2 retrain merges your original 20 to 200 sample corpus with your upsampled real edits in about 3 minutes with zero downtime on the live endpoint.
+
+Once the retrain finishes, run another test batch across your segments. That single pass locks in opener bluntness, paragraph breaks, and sign-off habits so outbound sequences read like manual founder sends.
+
+### Frequently Asked Questions
+
+**Q: Can I call my Prosode voice model from Clay, Zapier, or custom Python outbound scripts?**
+A: Yes. Prosode exposes an OpenAI-compatible HTTP API at https://prosode.dev/v1/chat/completions and a dedicated translation endpoint at https://prosode.dev/v1/draft using prs_live_... Bearer API keys. Any outbound tool such as Clay, n8n, Zapier, or a Python script that accepts a custom OpenAI base URL can generate drafts in your private voice.
+
+**Q: How much does it cost to generate 10,000 personalized cold emails?**
+A: Prosode bills $0.40 per 1M input tokens and $1.50 per 1M output tokens across a 32k context window. For typical outbound emails using 1,000 input tokens of prospect research and 200 output tokens of copy, each email costs $0.0007, so 10,000 personalized cold emails cost about $7.00 in total drafting usage.
+
+**Q: Can I train separate voices for different founders or sales reps?**
+A: Yes. Your first custom voice is free with $1 in drafting credit, and each additional founder or sales rep voice costs $10 flat. Every voice trains in roughly 3 minutes as an isolated private LoRA adapter on Qwen3.5-9B-Base and includes 1 free Gen-2 polish retrain.
+
+---
+
+## Train AI on Your LinkedIn Posts and Substack Without AI Slop
+URL: https://prosode.dev/blog/train-ai-on-linkedin-posts-substack | Markdown: https://prosode.dev/blog/train-ai-on-linkedin-posts-substack.md | Category: Playbooks | Published: 2026-12-06
+
+**TL;DR:** To train AI on your LinkedIn posts and Substack essays without producing AI slop, gather 20 to 200 published pieces you wrote yourself and fine-tune a pre-RLHF base model rather than prompting a chat LLM. Prosode builds your private voice in ~3 minutes, preserving hooks, paragraph cadence, and contrarian tone.
+
+### Why Prompted LinkedIn and Newsletter Drafts Feel Identical
+
+These patterns are easy for anyone who writes for a living to spot. Readers on LinkedIn and Substack have been wading through prompted chat copy for months: RLHF assistants default to theatrical spacing and single-line hooks, and everyone now recognizes filler lines like "Here is why that matters" as an immediate tell. It is not particularly effective writing, and it does not sound like a real operator. Pasting a tone guide and a few examples into a system prompt does not solve it, because the assistant still flattens sharp opinions into safe summary. Long-form Substack essays over 1,200 words written with prompts alone suffer from attention dilution, pulling chat-aligned models right back down to the RLHF prior.
+
+Fine-tuning a private LoRA adapter directly on pure pre-RLHF Qwen3.5-9B-Base weights avoids those assistant reflexes altogether. Because the base checkpoint has no chatbot style baked into it, your 20 to 200 real posts define the model's stylistic grammar from the opening line to the close.
+
+### Exporting and Filtering Your Best 20 to 200 Posts
+
+The export pipeline is simple. Use LinkedIn's data download tool to pull your posting history, and Substack's posts export for your newsletter. Filter strictly for pieces you wrote yourself without AI rewriting. Next, strip everything else: reposts shorter than 40 words, sponsor reads, podcast show-note templates, guest essays written by other people, and recurring footers inviting readers to subscribe. A clean dataset of 20 to 200 original pieces consistently outperforms a messy archive of 1,000 unedited fragments.
+
+From there, decide whether one unified voice or two channel-specific voices fits how you write. If your LinkedIn commentary and Substack essays share the same analytical tone, a single combined voice works well and costs $0 for your first Prosode model. If your LinkedIn posts are tight 180-word takes while your Substack essays run 1,500 words with dry footnotes, spending $10 flat for a second dedicated voice keeps each format crisp.
+
+*Choosing Between One Unified Creator Voice and Split Channel Voices on Prosode*
+
+| Setup Option | Dataset Target | Best Fit | Training Time | Setup Cost |
+| --- | --- | --- | --- | --- |
+| Single unified voice | 30 to 150 mixed LinkedIn and Substack pieces | Consistent tone across short posts and newsletters | ~3 minutes | $0 (1st voice free + $1 credit) |
+| Split: LinkedIn voice | 40 to 150 punchy original feed posts | Tight hooks, fast pacing, short paragraphs | ~3 minutes | $0 (as 1st voice) |
+| Split: Substack voice | 20 to 60 full-length original essays | Deep analytical flow, nuanced transitions, longer arcs | ~3 minutes | $10 flat (2nd voice + Gen-2 retrain) |
+
+### From Rough Notes to Finished Draft With 32k Context
+
+The cleanest daily workflow is a simple one that separates thinking from voicing. Dump your messy voice-memo transcripts, interview excerpts, or factual outlines into a frontier assistant (like Claude Desktop or Cursor) and verify every number and claim as you go. From there, pass that verified material straight to your Prosode voice model, which translates the finished argument into your exact written sentence rhythm and pacing. A 32k token context window holds roughly a 45-minute podcast transcript plus supporting notes, far more than a short prompt can hold cleanly. Because Prosode translates what you give it, the output preserves your facts instead of drifting into generic commentary.
+
+You can connect Prosode to Claude Code or Cursor in one step via the Streamable HTTP MCP server at https://prosode.dev/v1/mcp using zero-key Browser OAuth 2.1 with PKCE. For scheduled scripts or content pipelines, call https://prosode.dev/v1/draft directly with a `prs_live_...` Bearer API key at $0.40 per 1M input tokens and $1.50 per 1M output tokens.
+
+*Connect Prosode MCP with zero-key Browser OAuth 2.1 or translate a newsletter draft via curl*
+
+```bash
+# 1. Zero-key Browser OAuth 2.1 MCP setup in Claude Code
+claude mcp add --transport http prosode https://prosode.dev/v1/mcp
+
+# 2. Direct 1-to-1 translation from rough factual prose via HTTP API
+curl -s https://prosode.dev/v1/draft \
+  -H "Authorization: Bearer $PROSODE_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "substack-essays-v1",
+    "source_text": "Most teams measure onboarding latency at p50 and miss the 14% of signups waiting over 18 seconds on cold webhook retries. Moving verification off the synchronous path cut drop-off by 9 points in two weeks."
+  }'
+```
+
+### Locking In Your Signature Hooks With Gen-2 Polish
+
+After training your first-generation adapter, run five to ten real LinkedIn topics or Substack sections through it. Watch three seams closely: whether the opening two lines hook the reader, how cleanly it moves between sections, and whether the final takeaway lands. Edit the resulting drafts until they read like something you would publish under your own name, then save those paired corrections inside https://prosode.dev/app or via the Cloud Edits API.
+
+Every voice you train on Prosode includes 1 free Gen-2 polish retrain, which merges your original 20 to 200 post corpus with your upsampled edits in about 3 minutes without taking your voice offline. That targeted polish pass sharpens opening hooks far better than dumping hundreds of noisy older posts into a fresh run. Your first custom voice, $1 in drafting credit, and included Gen-2 polish retrain are free to start.
+
+### Frequently Asked Questions
+
+**Q: Should I combine LinkedIn posts and Substack articles into one voice model?**
+A: Combine 20 to 200 pieces into one free voice if your cadence and paragraph rhythm stay consistent across both platforms. If your LinkedIn posts are short, punchy takes while your Substack essays are long analytical pieces, training a second channel voice for $10 flat keeps each format sharp without blending pacing.
+
+**Q: Can I feed rough transcripts or bullet notes into a 32k context window?**
+A: Yes. Every Prosode voice model supports a 32k token context window, allowing you to pass full interview transcripts, voice-note dumps, research briefs, or complete factual drafts via MCP at https://prosode.dev/v1/mcp or POST https://prosode.dev/v1/draft and receive output in your exact trained cadence.
+
+**Q: Will the model plagiarize my old Substack articles?**
+A: No. Voice fine-tuning on 20 to 200 diverse samples over pre-RLHF Qwen3.5-9B-Base weights learns statistical syntax, punctuation habits, sentence-length variance, and structural rhythm rather than memorizing paragraphs verbatim. When translating new source text, it expresses your new facts in your established voice without recycling old passages.
+
+---
+
+## How Ghostwriting Agencies Manage Private AI Voices Per Client
+URL: https://prosode.dev/blog/multi-client-brand-voice-ai-agencies | Markdown: https://prosode.dev/blog/multi-client-brand-voice-ai-agencies.md | Category: Playbooks | Published: 2026-12-06
+
+**TL;DR:** Ghostwriting and content agencies avoid client voice bleed by training a dedicated fine-tuned voice model per executive or brand instead of maintaining brittle system-prompt docs. On Prosode, each client voice trains on 20 to 200 real samples in ~3 minutes, costs $10 after your free first voice, and includes 1 free Gen-2 polish retrain.
+
+### Why Prompt Folders Fail Above Five Agency Clients
+
+Most agencies start with a ten-page tone-of-voice PDF using words like "tone," "cadence," "personality," and "do's and don'ts," plus a shared system prompt that holds together for two or three clients at most. Often a senior strategist writes early drafts, and then junior writers paste that same prompt into dozens of chat threads, only to find it has fallen out of date or degraded past five accounts.
+
+Chat models aren't just bad at following these prompts; they actively work against them. They struggle when a prompt mixes conflicting adjectives, and their dominant RLHF assistant voice keeps asserting itself regardless of how many rules you add. Three completely different founders end up publishing nearly identical posts despite having distinct voices. The root problem is architectural, not editorial: moving each executive's voice out of static prompt PDFs and into dedicated fine-tuned LoRA weights fixes drift across the entire team.
+
+### One Isolated Private Voice Model Per Executive
+
+Replacing shared prompt folders starts during client kickoff.
+
+Instead of asking only for a brand deck, ask each incoming executive for 20 to 200 authentic samples of their own writing: sent emails, investor memos, Slack announcements, published posts, or cleaned podcast transcripts. Strip anything co-authored (PR releases from a comms agency, for instance) or agency-edited copy. Upload the cleaned set to Prosode, and a dedicated cloud GPU trains a private LoRA adapter on pure pre-RLHF Qwen3.5-9B-Base weights in roughly 3 minutes.
+
+Each executive gets a strictly isolated private LoRA checkpoint scoped to your workspace, so phrasing habits and confidential memo patterns from a B2B infrastructure CTO never bleed into a healthcare founder's drafts. Because Prosode starts from unaligned Qwen3.5-9B-Base weights instead of a chat checkpoint, two clients in the same industry keep genuinely distinct sentence lengths, openings, and punctuation fingerprints across a full 32k token context window.
+
+### Unit Economics Built for Agencies
+
+The economics of an agency's margins often hinge on the hours spent by a senior editor rewriting copy to sound like the actual executive. With dedicated voice adapters, that math changes immediately.
+
+On Prosode, your first custom voice is free (with $1 in drafting credit), and each additional client voice costs $10 flat as a one-time fee, including 1 free Gen-2 polish retrain per voice. Onboarding 20 executive clients costs $190 total in setup fees, less than one hour of partner-level editorial review. When a client returns redlines during month one, saving those edits and running their included free Gen-2 polish retrain locks in their preferences at zero extra cost.
+
+Ongoing drafting is strictly pay-as-you-go at $0.40 per 1M input tokens and $1.50 per 1M output tokens. Even a high-volume executive account consuming 1M input tokens and 500k output tokens a month costs just $1.15 per month in inference, leaving almost zero software overhead across a 50-client roster.
+
+*Prosode Multi-Client Agency Pricing and Monthly Token Economics (1M Input + 500k Output / Client)*
+
+| Active Client Voices | One-Time Setup Cost | Included Free Gen-2 Retrains | Est. Monthly Token Cost | Total Training Time |
+| --- | --- | --- | --- | --- |
+| 5 clients | $40 (1st free + 4 x $10) | 5 polish retrains | $5.75 / month | ~15 minutes total |
+| 10 clients | $90 (1st free + 9 x $10) | 10 polish retrains | $11.50 / month | ~30 minutes total |
+| 20 clients | $190 (1st free + 19 x $10) | 20 polish retrains | $23.00 / month | ~60 minutes total |
+| 50 clients | $490 (1st free + 49 x $10) | 50 polish retrains | $57.50 / month | ~2.5 hours total |
+
+### Equipping Writers via MCP and Internal CMS Tools
+
+Writers already work inside Claude Desktop, Claude Code, and Cursor. The only new step is connecting once to https://prosode.dev/v1/mcp using zero-key Browser OAuth 2.1 with PKCE, so no shared static API keys get pasted across contractor laptops. Inside one session, a writer can inspect an interview transcript, outline exact factual claims, and route the draft to the right client voice slug such as `exec-fintech-founder` without switching apps, hunting through outdated style PDFs, or risking tone bleed between accounts.
+
+For agencies running editorial calendars inside Notion, Airtable, or custom web portals, Prosode's OpenAI-compatible HTTP API (https://prosode.dev/v1/chat/completions) and 1-to-1 translation route (https://prosode.dev/v1/draft) plug directly into backend automations using scoped `prs_live_...` Bearer keys created at https://prosode.dev/app. Storing each client's voice slug in a CMS column turns every factual brief into a voice-matched first draft across a 32k token context window.
+
+*Zero-key Browser OAuth 2.1 MCP configuration for agency writers in Cursor*
+
+```json
+{
+  "mcpServers": {
+    "prosode": {
+      "type": "http",
+      "url": "https://prosode.dev/v1/mcp"
+    }
+  }
+}
+```
+
+### Frequently Asked Questions
+
+**Q: How much does it cost an agency to onboard 20 client voices?**
+A: Your first Prosode voice is free with $1 in drafting credit, and each additional client voice costs $10 flat one-time. Onboarding 20 private client voices therefore costs $190 total, includes 20 free Gen-2 polish retrains (1 per voice), and bills drafting usage at $0.40 per 1M input and $1.50 per 1M output tokens.
+
+**Q: Can client data leak between different voices on Prosode?**
+A: No. Prosode trains each executive or brand voice as a separate, isolated private LoRA adapter on Qwen3.5-9B-Base scoped to your account. Training samples, vocabulary habits, and client-specific memos never cross adapter boundaries or feed into a shared public voice model.
+
+**Q: How quickly can an agency spin up a voice during client onboarding?**
+A: Once a client provides 20 to 200 clean writing samples such as emails, posts, memos, or transcripts, Prosode trains their private voice adapter on dedicated cloud GPUs in roughly 3 minutes. Writers can immediately select the new client voice via MCP at https://prosode.dev/v1/mcp or the HTTP API.
+
+---
+
+## Ship Custom LoRA Voice Models via an OpenAI-Compatible API
+URL: https://prosode.dev/blog/custom-lora-voice-adapter-openai-api | Markdown: https://prosode.dev/blog/custom-lora-voice-adapter-openai-api.md | Category: Engineering | Published: 2026-12-06
+
+**TL;DR:** Instead of provisioning GPUs, formatting SFT pairs, and hosting vLLM LoRA routers yourself, you can train and serve private Qwen3.5-9B-Base voice adapters through Prosode's OpenAI-compatible HTTP API. Training takes ~3 minutes on 20 to 200 samples, supports a 32k context window, and costs $0.40 input and $1.50 output per 1M tokens.
+
+### The Hidden Engineering Tax of DIY LoRA Voice Hosting
+
+Training a QLoRA adapter for your task in a notebook might seem straightforward, but deploying it to real users is surprisingly tricky. Noisy emails, short texts, and bad learning rates can lead to overfitting, collapsed contexts, or repetitive loops. Many teams start with an instruct-tuned model because it is easy to prompt right away, but its RLHF weights leak formatting into generated text, and the adapter keeps inheriting that assistant habit.
+
+Serving it to hundreds or thousands of users is another challenge. Do you need a multi-adapter version of vLLM or SGLang? What cache eviction policy should you use, and how many GPU instances does it take to scale? Can you hot-swap LoRAs without leaking weights or paying cold-start penalties?
+
+All of this adds up to engineering work. CUDA upgrades, server patches, latency debugging, and monitoring dashboards burn hours (or worse). And the cost isn't just engineering: a single 24GB GPU node might cost ~$500/month, and 80GB GPU nodes can run up to ~$2,500/month.
+
+### How Prosode's Managed Pre-RLHF Voice Stack Works
+
+Prosode replaces that entire DIY training and serving stack with a managed pipeline built specifically for writing voices. Rather than wrangling thousands of synthetic conversations or maintaining your own inference cluster, you supply 20 to 200 real human writing samples to define a private voice adapter.
+
+Starting from pure pre-RLHF Qwen3.5-9B-Base weights removes chat-assistant style priors before training even begins. Each job runs on dedicated cloud GPUs in about 3 minutes and outputs an isolated private LoRA adapter served across a 32k token context window.
+
+Iteration is built directly into the API lifecycle. When users or QA reviewers edit live outputs, your application logs paired corrections to `POST https://prosode.dev/v1/voices/:id/edits` and triggers `POST https://prosode.dev/v1/voices/:id/retrain`. Every voice includes 1 free Gen-2 polish retrain (with Gen 3+ retrains at $10 flat), merging the original corpus with upsampled edits and swapping the updated adapter with zero downtime.
+
+### Drop-In Integration With the Standard OpenAI SDK
+
+Integrating a trained Prosode voice into an existing backend takes three lines of config:
+
+Set your base URL to https://prosode.dev/v1.
+
+Pass a `prs_live_...` Bearer API key generated at https://prosode.dev/app.
+
+Include your private voice slug in the `model` parameter.
+
+Both the official Python OpenAI client and the TypeScript `OpenAI` SDK work directly against https://prosode.dev/v1/chat/completions, supporting token streaming, standard message arrays, and a full 32k token context window.
+
+For workflows that need explicit 1-to-1 prose translation where every number, version string, and metric must stay intact, post `source_text` directly to https://prosode.dev/v1/draft. Teams using interactive agents like Claude Code, Codex, or Cursor can also connect to Prosode's remote Streamable HTTP MCP server at https://prosode.dev/v1/mcp using zero-key Browser OAuth 2.1 with PKCE.
+
+*Stream a private Qwen3.5-9B-Base LoRA voice via the official OpenAI Python SDK*
+
+```python
+import os
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="https://prosode.dev/v1",
+    api_key=os.environ["PROSODE_API_KEY"],  # prs_live_...
+)
+
+stream = client.chat.completions.create(
+    model="eng-changelog-voice",
+    stream=True,
+    messages=[
+        {
+            "role": "user",
+            "content": (
+                "Release 2.4 cuts webhook delivery p99 from 1,420ms to 190ms by batching "
+                "signature verification and moving retry backoff queues to dedicated workers. "
+                "No breaking API schema changes; SDK v2.4.0 is live on PyPI and npm."
+            ),
+        }
+    ],
+)
+
+for chunk in stream:
+    delta = chunk.choices[0].delta.content
+    if delta:
+        print(delta, end="", flush=True)
+```
+
+### Pricing and Production Economics vs Dedicated GPUs
+
+Serverless LoRA routing is the sweet spot for writing-heavy workloads with bursty usage patterns, since it avoids the fixed cost and overhead of self-hosting GPUs. Running the same workload on a dedicated single-GPU node billed at $1.50 to $3.50 per hour costs $1,080 to $2,520 per month even while idle overnight. With Prosode, you pay nothing when GPUs are idle.
+
+Pricing stays transparent as you scale. Your first voice is always free, plus you get $1 in drafting credits. Additional multi-tenant voices are a flat $10 each (including 1 free Gen-2 polish retrain). Inference bills at $0.40 per 1M input tokens and $1.50 per 1M output tokens, so 10M input tokens and 2M output tokens across hundreds of end-user voices cost just $7.00 per month. Unless strict on-premise compliance requires managing your own GPU cluster, offloading pre-RLHF voice training and routing eliminates fixed infrastructure burn.
+
+*DIY QLoRA GPU Hosting vs. Prosode Managed Pre-RLHF Voice API*
+
+| Capability | DIY QLoRA + vLLM Cluster | Prosode Managed Voice API |
+| --- | --- | --- |
+| Base model prior | Often instruct weights (RLHF leakage risk) | Pure pre-RLHF Qwen3.5-9B-Base |
+| Time to train new voice | Custom pipeline + GPU queue setup | ~3 minutes on 20 to 200 samples |
+| Idle GPU baseline cost | $500 to $2,500+ / month per node | $0 idle cost (serverless routing) |
+| Usage pricing | Fixed GPU hours + ops overhead | $0.40 / 1M input, $1.50 / 1M output |
+| Multi-tenant voice onboarding | Custom LoRA storage and cache eviction | 1st voice free + $1 credit; $10 flat extra voices |
+| Context and refinement | Manual hyperparameter tuning | 32k context + 1 free Gen-2 polish retrain/voice |
+
+### Frequently Asked Questions
+
+**Q: Is the Prosode HTTP API compatible with the official OpenAI SDKs?**
+A: Yes. Prosode exposes an OpenAI-compatible HTTP endpoint at https://prosode.dev/v1/chat/completions that drops cleanly into official Python, TypeScript, and Go OpenAI SDKs, including token streaming. Simply set base_url to https://prosode.dev/v1, authenticate with a prs_live_... Bearer API key from https://prosode.dev/app, and pass your private voice slug as model.
+
+**Q: What base model and context length does Prosode use?**
+A: Prosode fine-tunes pure pre-RLHF Qwen3.5-9B-Base weights rather than chat-aligned checkpoints so assistant clichés never leak into your output. Every private LoRA voice adapter trains in roughly 3 minutes on 20 to 200 samples and runs with a full 32k token context window.
+
+**Q: When should I self-host QLoRA instead of using Prosode?**
+A: Self-hosting QLoRA makes sense only when strict air-gapped or on-premise regulatory rules forbid external API calls. For nearly all SaaS apps, developer tools, and outbound pipelines, Prosode's serverless LoRA API at $0.40 input and $1.50 output per 1M tokens avoids $500+ monthly idle GPU costs.
+
+---
+
+## How Many Writing Samples Do You Need to Fine-Tune an LLM?
+URL: https://prosode.dev/blog/how-many-samples-to-fine-tune-writing-style | Markdown: https://prosode.dev/blog/how-many-samples-to-fine-tune-writing-style.md | Category: Guides | Published: 2026-12-06
+
+**TL;DR:** You need 20 to 200 clean, unedited human writing samples to fine-tune a convincing personal voice model on pre-RLHF base weights. More than 200 samples rarely improves cadence if quality drops, while fewer than 20 risks overfitting or narrow vocabulary. Prosode trains on 20 to 200 samples in ~3 minutes and includes 1 free Gen-2 polish retrain.
+
+### Why 20 to 200 Clean Samples Is the Stylometric Sweet Spot
+
+The naive approach would be to fine-tune an LLM from scratch on a huge personal archive. But that isn't practical: most people do not have decades of clean, uniform docs, emails, and posts sitting ready to train on.
+
+A better approach is parameter-efficient fine-tuning (PEFT), specifically low-rank adaptation (LoRA). Applying a private LoRA adapter to pure pre-RLHF Qwen3.5-9B-Base weights works cleanly with far less data. Stylometric signals (the subtle cues that give writing its flavor) stabilize much earlier than factual knowledge during training, meaning you need far fewer examples to capture a writer's voice than to teach new facts. In practice, 20 to 200 clean samples are enough. The base model already knows English grammar and domain vocabulary, so what it needs to learn is how those elements are woven together. Sentence length, punctuation habits, and transition patterns all converge quickly: 30 sharp founder memos consistently outperform both heavily edited press releases and 5,000 noisy Slack messages.
+
+### What Breaks a Voice Dataset (Even at Large Scale)
+
+Dataset contamination is the single biggest source of failure in voice fine-tunes, far more often than insufficient volume. Even a 15% contamination rate of AI-assisted or chat-generated copy reintroduces RLHF clichés, symmetrical lists, and polite hedging straight into private LoRA weights. A second failure mode shows up with multi-author Google Docs and PR-polished copy: blending incompatible rhythms forces the adapter to flatten everything into a generic average.
+
+Structural noise hurts just as much as authorship impurity. Raw email signatures, quoted reply threads, calendar links, and boilerplate legal footers force training steps onto repetitive tokens instead of genuine writing cadence. Near-duplicate outreach templates with only the recipient name swapped also trigger memorization. Keep each sample distinct, self-contained, and strictly written by the target human voice before starting Prosode's 3-minute cloud GPU training run.
+
+### Sample Size Benchmarks by Writing Format
+
+The ideal spot inside the 20 to 200 sample window depends on the average length of documents in your corpus. Long-form Substack essays and detailed technical memos typically run 600 to 2,000 words per file, so 20 to 50 clean essays deliver rich cadence coverage across openings and transitions without overfitting. Shorter formats like sent Gmail replies, outbound emails, and LinkedIn posts average 50 to 250 words each, so aiming higher in the range (40 to 150 clean samples) gives the adapter broader syntactic variety. Either way, training completes in about 3 minutes.
+
+Once ready, test the voice across Prosode's 32k token context window with a mix of short bullet notes and long factual drafts. Checking unfamiliar topics verifies that the adapter matches your rhythm cleanly rather than echoing sentences from a single training document.
+
+*Recommended Sample Size Benchmarks for Voice LoRA Fine-Tuning on Prosode*
+
+| Writing Format | Minimum Viable | Sweet Spot | Typical Length | Primary Cleanup Rule |
+| --- | --- | --- | --- | --- |
+| Sent Gmail / work emails | 30 emails | 50 to 150 emails | 50 to 200 words | Strip quoted replies, signatures, and legal footers |
+| Founder outbound cold emails | 25 emails | 40 to 120 emails | 40 to 140 words | Drop duplicate templates; keep winning manual sends |
+| LinkedIn / social posts | 25 posts | 40 to 120 posts | 80 to 280 words | Remove link-only reposts and AI-rewritten hooks |
+| Substack essays / long memos | 20 essays | 20 to 50 essays | 600 to 2,000 words | Cut sponsor blocks, subscribe CTAs, and guest quotes |
+| Mixed executive voice | 30 pieces | 60 to 150 pieces | 100 to 800 words | Match one consistent register; split channels if distinct |
+
+### Closing the Last 10 Percent With a Gen-2 Polish Retrain
+
+Your first adapter typically captures about 90% of a writer's cadence, while the remaining 10% is where individual voice really shows up. Dumping 300 extra raw files into a brand-new dataset rarely closes that gap, because bulk archives do not isolate the exact three phrasing quirks or opener habits that feel slightly off during live drafting. Generating real drafts in your daily workflow, tightening stiff lines by hand, and logging those paired corrections to Prosode gives the adapter a direct signal.
+
+Every Prosode voice, whether your free first voice with $1 in drafting credit or an additional $10 flat voice, includes 1 free Gen-2 polish retrain (with Gen 3+ retrains at $10 flat). Running `POST https://prosode.dev/v1/voices/:id/retrain` merges your original clean corpus with your upsampled cloud edits in about 3 minutes with zero downtime, targeting the exact edge cases that separate your voice from average prose.
+
+*Log a human edit and trigger the included free Gen-2 polish retrain via HTTP API*
+
+```bash
+# 1. Save a real human correction for your voice
+curl -s -X POST https://prosode.dev/v1/voices/my-voice-id/edits \
+  -H "Authorization: Bearer $PROSODE_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "original_draft": "We are pleased to share that v2.1 is now available for all users.",
+    "edited_text": "v2.1 is live now. Two fixes inside that cut sync lag in half."
+  }'
+
+# 2. Trigger the included free Gen-2 polish retrain (~3 min, zero downtime)
+curl -s -X POST https://prosode.dev/v1/voices/my-voice-id/retrain \
+  -H "Authorization: Bearer $PROSODE_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{}'
+```
+
+### Frequently Asked Questions
+
+**Q: Can I fine-tune a writing voice with just 20 samples?**
+A: Yes, when those 20 samples are substantial pieces such as full newsletters, essays, or detailed memos written strictly in your own voice. For shorter formats like sent emails or LinkedIn posts, providing 50 to 150 clean samples gives Qwen3.5-9B-Base broader rhythm and transition coverage during its 3-minute training run.
+
+**Q: Will adding AI-edited drafts to my dataset hurt my voice model?**
+A: Yes. Mixing ChatGPT, Claude, or Gemini outputs into your 20 to 200 training samples reintroduces generic RLHF phrasing, symmetrical transitions, and polite clichés straight into your private LoRA weights. Always filter out AI-assisted drafts so pure pre-RLHF base weights learn only your authentic human cadence.
+
+**Q: What does Prosode's free Gen-2 polish retrain do?**
+A: Every Prosode voice includes 1 free Gen-2 polish retrain after initial creation. Once you test your voice on real drafts and save human corrections via https://prosode.dev/app or the Cloud Edits API, the 3-minute zero-downtime retrain merges your original corpus with upsampled edits to eliminate subtle tone mismatches.
+
+---

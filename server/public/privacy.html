@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Privacy Policy - Prosode</title>
+  <meta name="description" content="How Prosode handles your writing samples, private voice adapters, billing, and data deletion." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='2' y='14' width='4' height='12' rx='1' fill='%23111210'/%3E%3Crect x='10' y='4' width='4' height='22' rx='1' fill='%23111210'/%3E%3Crect x='18' y='10' width='4' height='8' rx='1' fill='%230E6245'/%3E%3Crect x='26' y='12' width='4' height='14' rx='1' fill='%23111210'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Instrument+Sans:wght@500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #F8F8F6;
+      --surface: #FFFFFF;
+      --border: #E2E2DC;
+      --ink: #111210;
+      --ink-secondary: #444742;
+      --ink-muted: #575A54;
+      --accent: #0E6245;
+      --font-display: 'Instrument Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-sans: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+      --radius-md: 12px;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background-color: var(--bg);
+      background-image: url('/assets/paper-grain.webp');
+      background-repeat: repeat;
+      background-size: 512px 512px;
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 15.5px;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    header {
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+    }
+
+    .header-inner {
+      max-width: 760px;
+      margin: 0 auto;
+      padding: 16px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      font-family: var(--font-display);
+      font-size: 17px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+      text-decoration: none;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      font-size: 14px;
+    }
+
+    .nav-links a {
+      color: var(--ink-secondary);
+      text-decoration: none;
+    }
+
+    .nav-links a:hover { color: var(--ink); }
+
+    main {
+      max-width: 760px;
+      margin: 40px auto 72px;
+      padding: 0 24px;
+    }
+
+    .doc-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 36px 32px;
+    }
+
+    h1 {
+      margin: 0 0 8px;
+      font-family: var(--font-display);
+      font-size: 32px;
+      font-weight: 600;
+      letter-spacing: -0.025em;
+      line-height: 1.2;
+    }
+
+    .meta {
+      margin: 0 0 28px;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      color: var(--ink-muted);
+    }
+
+    h2 {
+      margin: 28px 0 10px;
+      font-family: var(--font-display);
+      font-size: 19px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+    }
+
+    p, li {
+      color: var(--ink-secondary);
+      margin: 0 0 12px;
+      max-width: 65ch;
+    }
+
+    ul {
+      padding-left: 20px;
+      margin: 0 0 14px;
+    }
+
+    a {
+      color: var(--accent);
+      transition: opacity 150ms ease;
+    }
+
+    a:hover { opacity: 0.85; }
+    a:active { opacity: 0.7; }
+    a:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+      border-radius: 3px;
+    }
+    a[aria-disabled="true"], button:disabled {
+      opacity: 0.45;
+      pointer-events: none;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition: none !important; }
+    }
+
+    footer {
+      max-width: 760px;
+      margin: 0 auto 48px;
+      padding: 0 24px;
+      display: flex;
+      justify-content: space-between;
+      gap: 16px;
+      font-size: 13px;
+      color: var(--ink-muted);
+    }
+
+    footer a {
+      color: var(--ink-secondary);
+      text-decoration: none;
+    }
+
+    @media (max-width: 640px) {
+      .doc-card { padding: 24px 20px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="header-inner">
+      <a class="brand" href="/">
+        <svg width="20" height="20" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <rect x="2" y="14" width="4" height="12" rx="1" fill="currentColor" />
+          <rect x="10" y="4" width="4" height="22" rx="1" fill="currentColor" />
+          <rect x="18" y="10" width="4" height="8" rx="1" fill="var(--accent)" />
+          <rect x="26" y="12" width="4" height="14" rx="1" fill="currentColor" />
+        </svg>
+        <span>prosode</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="/terms">Terms</a>
+        <a href="/app">Workspace</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <article class="doc-card">
+      <h1>Privacy Policy</h1>
+      <p class="meta">Effective December 5, 2026 · Operated by Thalient Labs Inc. (prosode.dev)</p>
+
+      <p>Prosode trains private voice models from your writing. Here is what we collect, how we store and process it, and how you can delete it.</p>
+
+      <h2>1. Data you provide</h2>
+      <ul>
+        <li><strong>Account details:</strong> Your email address and authentication identifier provided when you sign in through Clerk (Google, GitHub, or email).</li>
+        <li><strong>Writing samples:</strong> Past emails, posts, articles, or excerpts you upload through the console, HTTP API, or MCP server to train a custom voice model.</li>
+        <li><strong>Drafting prompts:</strong> Drafts, notes, and optional context sent to <code style="font-family: var(--font-mono); font-size: 13px;">/v1/draft</code>, <code style="font-family: var(--font-mono); font-size: 13px;">/v1/chat/completions</code>, or <code style="font-family: var(--font-mono); font-size: 13px;">/v1/mcp</code> to generate text.</li>
+        <li><strong>Billing details:</strong> Payments and credit top-ups are handled directly by Stripe. Prosode never sees or stores your full card number.</li>
+      </ul>
+
+      <h2>2. Private models and no cross-customer training</h2>
+      <p>Your cleaned writing samples and trained LoRA adapter weights are stored only under your workspace ID in encrypted Cloudflare R2 storage. We never share your writing samples or adapter weights with other users, and we never use your samples or drafting prompts to train models for other customers.</p>
+
+      <h2>3. Infrastructure and subprocessors</h2>
+      <ul>
+        <li><strong>Cloudflare (Workers, D1, R2, KV):</strong> API routing, account metadata, usage metering, and encrypted storage of your samples and private voice adapters.</li>
+        <li><strong>Daytona (ephemeral GPU sandboxes):</strong> Runs isolated fine-tuning jobs (~3 minutes) and on-demand drafting inference. Training sandboxes are automatically torn down as soon as your adapter uploads.</li>
+        <li><strong>Clerk:</strong> User authentication and session management.</li>
+        <li><strong>Stripe:</strong> Live checkout and prepaid credit billing.</li>
+        <li><strong>Resend:</strong> Transactional emails (for example, notifying you when a voice finishes training).</li>
+      </ul>
+
+      <h2>4. Usage logs and retention</h2>
+      <p>For billing and workspace usage history, we record token counts, latency, and cost per drafting request. We do not save the full text of your drafting prompts or generated outputs in our database after returning the response.</p>
+
+      <h2>5. Deletion and control</h2>
+      <p class="max-w-prose">Delete any voice model at any time from the workspace console, HTTP API (<code style="font-family: var(--font-mono); font-size: 13px;">DELETE /v1/voices/:id</code>), or MCP (<code style="font-family: var(--font-mono); font-size: 13px;">delete_voice</code>). Deleting a voice immediately removes its stored training samples and LoRA adapter weights from Cloudflare R2 and deletes the database record. To delete your entire account, email <a href="mailto:hello@prosode.dev">hello@prosode.dev</a>.</p>
+
+      <h2>6. Contact</h2>
+      <p>Questions or privacy requests: <a href="mailto:hello@prosode.dev">hello@prosode.dev</a>.</p>
+    </article>
+  </main>
+
+  <footer>
+    <span>Thalient Labs Inc. · prosode.dev</span>
+    <span><a href="/terms">Terms of Service</a> · <a href="mailto:hello@prosode.dev">hello@prosode.dev</a></span>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,761 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Prosode - Authorize Agent</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='2' y='14' width='4' height='12' rx='1' fill='%23111210'/%3E%3Crect x='10' y='4' width='4' height='22' rx='1' fill='%23111210'/%3E%3Crect x='18' y='10' width='4' height='8' rx='1' fill='%230B5E42'/%3E%3Crect x='26' y='12' width='4' height='14' rx='1' fill='%23111210'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #FAF9F6;
+      --surface: #FFFFFF;
+      --surface-subtle: #F3F1EC;
+      --border: #E5E3DC;
+      --border-strong: #C9C6BC;
+      --ink: #141413;
+      --ink-inverse: #FFFFFF;
+      --ink-secondary: #42413D;
+      --ink-muted: #62605A;
+      --accent: #0B5E42;
+      --accent-hover: #084833;
+      --accent-soft: #E9F4EF;
+      --accent-border: #B7DCCB;
+      --danger: #9F2F1D;
+      --danger-soft: #FCEEEB;
+      --danger-border: #E7B8AF;
+      --shadow-card: 0 8px 28px rgba(20, 20, 19, 0.045);
+      --font-serif: 'Newsreader', Georgia, serif;
+      --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+      --radius-sm: 8px;
+      --radius-md: 14px;
+      --container-max: 480px;
+    }
+
+    .dark {
+      --bg: #FAF9F6;
+      --surface: #FFFFFF;
+      --ink: #141413;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+    }
+
+    body {
+      background-color: var(--bg);
+      background-image: url('/assets/paper-grain.webp');
+      background-repeat: repeat;
+      background-size: 512px 512px;
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 14.5px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    .shell {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 32px 20px 48px;
+    }
+
+    .brand-bar {
+      width: 100%;
+      max-width: 480px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 18px;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      text-decoration: none;
+      color: var(--ink);
+      font-family: var(--font-serif);
+      font-size: 22px;
+      font-weight: 500;
+      letter-spacing: -0.02em;
+    }
+
+    .brand-pill {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-muted);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 3px 9px;
+    }
+
+    .card {
+      width: 100%;
+      max-width: var(--container-max);
+      margin-inline: auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 30px 28px;
+      box-shadow: var(--shadow-card);
+    }
+
+    .loading-panel {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      gap: 12px;
+      padding: 24px 8px;
+    }
+
+    .spinner {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      border: 2.5px solid var(--border);
+      border-top-color: var(--accent);
+      animation: spin 0.75s linear infinite;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      letter-spacing: 0.02em;
+      color: var(--accent);
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      border-radius: 999px;
+      padding: 3px 10px;
+      margin-bottom: 14px;
+    }
+
+    h1 {
+      margin: 0 0 8px;
+      font-family: var(--font-serif);
+      font-size: 28px;
+      font-weight: 500;
+      line-height: 1.2;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+
+    .lead {
+      margin: 0 0 20px;
+      color: var(--ink-secondary);
+      font-size: 14.5px;
+    }
+
+    .client-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 11px 13px;
+      border-radius: var(--radius-sm);
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      margin-bottom: 18px;
+      font-size: 12.5px;
+      color: var(--ink-muted);
+    }
+
+    .mono {
+      font-family: var(--font-mono);
+    }
+
+    .perm-heading {
+      margin: 0 0 10px;
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--ink-muted);
+    }
+
+    .perm-list {
+      list-style: none;
+      margin: 0 0 22px;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .perm-list li {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      font-size: 14px;
+      color: var(--ink);
+    }
+
+    .perm-icon {
+      flex: 0 0 auto;
+      width: 20px;
+      height: 20px;
+      margin-top: 1px;
+      border-radius: 50%;
+      background: var(--accent-soft);
+      color: var(--accent);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .perm-sub {
+      display: block;
+      font-size: 12.5px;
+      color: var(--ink-muted);
+      margin-top: 1px;
+    }
+
+    .account-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 14px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--bg);
+      margin-bottom: 20px;
+    }
+
+    .account-label {
+      font-size: 12px;
+      color: var(--ink-muted);
+      display: block;
+    }
+
+    .account-email {
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--ink);
+      word-break: break-all;
+    }
+
+    .link-btn {
+      background: none;
+      border: none;
+      padding: 0;
+      color: var(--ink-muted);
+      font-family: var(--font-sans);
+      font-size: 12.5px;
+      text-decoration: underline;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .link-btn:hover {
+      color: var(--ink);
+    }
+
+    .actions {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .actions-row {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      height: 42px;
+      padding: 0 18px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--ink);
+      background: var(--ink);
+      color: var(--ink-inverse);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      font-weight: 500;
+      cursor: pointer;
+      text-decoration: none;
+      transition: background-color 140ms ease, border-color 140ms ease, opacity 140ms ease, transform 100ms ease;
+      flex: 1 1 150px;
+    }
+
+    .btn-accent {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--ink-inverse);
+    }
+
+    .btn-accent:hover:not(:disabled) {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+
+    .btn-ghost {
+      background: var(--surface);
+      border-color: var(--border-strong);
+      color: var(--ink);
+    }
+
+    .btn-ghost:hover:not(:disabled) {
+      background: var(--surface-subtle);
+      border-color: var(--ink);
+    }
+
+    .btn:active:not(:disabled),
+    .link-btn:active,
+    .brand:active,
+    .footer-note a:active {
+      transform: translateY(1px);
+      opacity: 0.9;
+    }
+
+    .btn:focus-visible,
+    .link-btn:focus-visible,
+    .brand:focus-visible,
+    .footer-note a:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+      border-radius: 4px;
+    }
+
+    .btn:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .spinner { animation: none; }
+      .btn, .link-btn, .brand { transition: none; }
+    }
+
+    .notice {
+      padding: 11px 13px;
+      border-radius: var(--radius-sm);
+      font-size: 13.5px;
+      margin-bottom: 16px;
+    }
+
+    .notice-err {
+      background: var(--danger-soft);
+      border: 1px solid var(--danger-border);
+      color: var(--danger);
+    }
+
+    .footer-note {
+      margin: 18px 0 0;
+      font-size: 12px;
+      color: var(--ink-muted);
+      text-align: center;
+      line-height: 1.5;
+    }
+
+    .footer-note a {
+      color: var(--ink-secondary);
+      text-decoration: underline;
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="brand-bar">
+      <a class="brand" href="/">
+        <svg width="20" height="20" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <rect x="2" y="14" width="4" height="12" rx="1" fill="currentColor" />
+          <rect x="10" y="4" width="4" height="22" rx="1" fill="currentColor" />
+          <rect x="18" y="10" width="4" height="8" rx="1" fill="var(--accent)" />
+          <rect x="26" y="12" width="4" height="14" rx="1" fill="currentColor" />
+        </svg>
+        <span>prosode</span>
+      </a>
+      <span class="brand-pill">MCP OAuth 2.1</span>
+    </header>
+
+    <main class="container card">
+      <!-- Zero-flash initial loading screen while Clerk verifies session -->
+      <section id="loadingState" class="loading-panel" aria-live="polite">
+        <div class="spinner" aria-hidden="true"></div>
+        <div style="font-weight: 500; color: var(--ink);">Checking your Prosode session...</div>
+        <div style="font-size: 13px; color: var(--ink-muted);">Verifying agent connection details</div>
+      </section>
+
+      <!-- Fatal request / configuration error state -->
+      <section id="errorState" class="hidden">
+        <span class="eyebrow" style="color: var(--danger); background: var(--danger-soft); border-color: var(--danger-border);">Authorization Error</span>
+        <h1>Unable to authorize agent</h1>
+        <p class="lead" id="errorDetail">This authorization link is missing required OAuth parameters or has expired.</p>
+        <div class="actions-row">
+          <a class="btn btn-accent" href="/app">Open Prosode Workspace</a>
+        </div>
+      </section>
+
+      <!-- Main consent card (shown once Clerk + client lookup finish) -->
+      <section id="consentState" class="hidden">
+        <span class="eyebrow">Connect coding agent</span>
+        <h1>Authorize <span id="clientNameHeading">MCP Agent</span></h1>
+        <p class="lead">
+          <strong id="clientNameInline">MCP Agent</strong> is requesting access to your Prosode workspace over Streamable HTTP MCP.
+        </p>
+
+        <div class="client-meta">
+          <span>Client: <code class="mono" id="clientIdDisplay"></code></span>
+          <span id="redirectHostDisplay"></span>
+        </div>
+
+        <p class="perm-heading">Requested permissions</p>
+        <ul class="perm-list">
+          <li>
+            <span class="perm-icon" aria-hidden="true">
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8">
+                <path d="M2.2 6.3l2.4 2.4 5.2-5.4" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </span>
+            <span>
+              <strong>Train &amp; polish custom voices</strong>
+              <span class="perm-sub">Run cleanroom checks, train new channel models, and update voice descriptions.</span>
+            </span>
+          </li>
+          <li>
+            <span class="perm-icon" aria-hidden="true">
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8">
+                <path d="M2.2 6.3l2.4 2.4 5.2-5.4" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </span>
+            <span>
+              <strong>Draft 1-to-1 in your voices</strong>
+              <span class="perm-sub">Translate source drafts into your cadence with anchor-recall safeguards.</span>
+            </span>
+          </li>
+          <li>
+            <span class="perm-icon" aria-hidden="true">
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8">
+                <path d="M2.2 6.3l2.4 2.4 5.2-5.4" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </span>
+            <span>
+              <strong>Save cloud edits &amp; Gen-2 retrains</strong>
+              <span class="perm-sub">Capture draft corrections and run your 1 free Generation-2 polish retrain per voice.</span>
+            </span>
+          </li>
+        </ul>
+
+        <div id="actionNotice" class="notice notice-err hidden"></div>
+
+        <!-- Signed-out prompt -->
+        <div id="signedOutBox" class="hidden">
+          <div class="actions">
+            <div class="actions-row">
+              <button class="btn btn-accent" id="signUpBtn" type="button">Create account</button>
+              <button class="btn btn-ghost" id="signInBtn" type="button">Sign in</button>
+            </div>
+            <button class="btn btn-ghost" id="denySignedOutBtn" type="button">Cancel &amp; deny</button>
+          </div>
+          <p class="footer-note">
+            New accounts include 1 free custom voice fine-tune, 1 free Gen-2 polish retrain per voice, and $1.00 in starter drafting credits.
+          </p>
+        </div>
+
+        <!-- Signed-in approval view -->
+        <div id="signedInBox" class="hidden">
+          <div class="account-strip">
+            <div>
+              <span class="account-label">Signed in as</span>
+              <span class="account-email" id="signedInEmail">Loading...</span>
+            </div>
+            <button class="link-btn" id="switchAccountBtn" type="button">Switch account</button>
+          </div>
+          <div class="actions-row">
+            <button class="btn btn-accent" id="approveBtn" type="button">Approve &amp; connect agent</button>
+            <button class="btn btn-ghost" id="denyBtn" type="button">Deny</button>
+          </div>
+          <p class="footer-note">
+            You can revoke this agent connection anytime from <a href="/app">Prosode Workspace</a>.
+          </p>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+
+    const qs = new URLSearchParams(window.location.search);
+    const oauthParams = {
+      response_type: qs.get("response_type") || "",
+      client_id: qs.get("client_id") || "",
+      redirect_uri: qs.get("redirect_uri") || "",
+      code_challenge: qs.get("code_challenge") || "",
+      code_challenge_method: qs.get("code_challenge_method") || "",
+      state: qs.get("state") || "",
+      scope: qs.get("scope") || "mcp:tools voices:read voices:write draft:write",
+      resource: qs.get("resource") || "",
+    };
+
+    let clerkInstance = null;
+
+    function loadExternalScript(src, attrs = {}) {
+      return new Promise((resolve) => {
+        const script = document.createElement("script");
+        script.src = src;
+        script.async = true;
+        script.crossOrigin = "anonymous";
+        Object.entries(attrs).forEach(([k, v]) => script.setAttribute(k, v));
+        script.onload = () => resolve(true);
+        script.onerror = () => resolve(false);
+        document.head.appendChild(script);
+      });
+    }
+
+    async function initClerk(publishableKey) {
+      const [uiOk, jsOk] = await Promise.all([
+        loadExternalScript("https://clerk.prosode.dev/npm/@clerk/ui@1/dist/ui.browser.js"),
+        loadExternalScript("https://clerk.prosode.dev/npm/@clerk/clerk-js@6/dist/clerk.browser.js", {
+          "data-clerk-publishable-key": publishableKey,
+        }),
+      ]);
+      if (!jsOk || !window.Clerk) return null;
+      try {
+        const loadOpts = uiOk && window.__internal_ClerkUICtor
+          ? { ui: { ClerkUI: window.__internal_ClerkUICtor } }
+          : {};
+        await window.Clerk.load(loadOpts);
+        return window.Clerk;
+      } catch (err) {
+        console.error("Clerk load failed:", err);
+        return null;
+      }
+    }
+
+    function showFatalError(msg) {
+      $("loadingState").classList.add("hidden");
+      $("consentState").classList.add("hidden");
+      $("errorDetail").textContent = msg;
+      $("errorState").classList.remove("hidden");
+    }
+
+    function showActionError(msg) {
+      const el = $("actionNotice");
+      el.textContent = msg;
+      el.classList.remove("hidden");
+    }
+
+    function clearActionError() {
+      $("actionNotice").classList.add("hidden");
+    }
+
+    function formatRedirectDisplay(uri) {
+      try {
+        const u = new URL(uri);
+        return "Redirect: " + (u.host || u.protocol.replace(/:$/, ""));
+      } catch {
+        return "";
+      }
+    }
+
+    function redirectDeny() {
+      if (!oauthParams.redirect_uri) {
+        window.location.href = "/app";
+        return;
+      }
+      try {
+        const target = new URL(oauthParams.redirect_uri);
+        target.searchParams.set("error", "access_denied");
+        target.searchParams.set("error_description", "The user denied the authorization request.");
+        if (oauthParams.state) {
+          target.searchParams.set("state", oauthParams.state);
+        }
+        window.location.href = target.toString();
+      } catch {
+        window.location.href = "/app";
+      }
+    }
+
+    function renderAuthState() {
+      const user = clerkInstance && clerkInstance.user ? clerkInstance.user : null;
+      if (user) {
+        const email =
+          (user.primaryEmailAddress && user.primaryEmailAddress.emailAddress) ||
+          (Array.isArray(user.emailAddresses) && user.emailAddresses[0] && user.emailAddresses[0].emailAddress) ||
+          user.username ||
+          user.id;
+        $("signedInEmail").textContent = email;
+        $("signedOutBox").classList.add("hidden");
+        $("signedInBox").classList.remove("hidden");
+      } else {
+        $("signedInBox").classList.add("hidden");
+        $("signedOutBox").classList.remove("hidden");
+      }
+    }
+
+    async function boot() {
+      if (
+        oauthParams.response_type !== "code" ||
+        !oauthParams.client_id ||
+        !oauthParams.redirect_uri ||
+        !oauthParams.code_challenge ||
+        oauthParams.code_challenge_method !== "S256"
+      ) {
+        showFatalError("Missing or invalid OAuth 2.1 PKCE parameters. Restart the connection from your MCP client.");
+        return;
+      }
+
+      const [cfgRes, clientRes] = await Promise.all([
+        fetch("/api/config").then((r) => r.json()).catch(() => ({})),
+        fetch("/api/oauth/client?client_id=" + encodeURIComponent(oauthParams.client_id))
+          .then((r) => r.json())
+          .catch(() => ({ ok: false })),
+      ]);
+
+      if (!clientRes || !clientRes.ok || !clientRes.client) {
+        showFatalError("This OAuth client is not registered. Ask your MCP client to re-register and try again.");
+        return;
+      }
+
+      const client = clientRes.client;
+      if (!Array.isArray(client.redirect_uris) || !client.redirect_uris.includes(oauthParams.redirect_uri)) {
+        showFatalError("The requested redirect URI does not match the registered client.");
+        return;
+      }
+
+      $("clientNameHeading").textContent = client.client_name || "MCP Agent";
+      $("clientNameInline").textContent = client.client_name || "MCP Agent";
+      $("clientIdDisplay").textContent = client.client_id;
+      $("redirectHostDisplay").textContent = formatRedirectDisplay(oauthParams.redirect_uri);
+
+      if (!cfgRes || !cfgRes.clerk_publishable_key) {
+        showFatalError("Prosode authentication is not configured yet. Please try again later.");
+        return;
+      }
+
+      clerkInstance = await initClerk(cfgRes.clerk_publishable_key);
+      if (!clerkInstance) {
+        showFatalError("Could not load sign-in right now. Please refresh this page and try again.");
+        return;
+      }
+
+      renderAuthState();
+      if (typeof clerkInstance.addListener === "function") {
+        clerkInstance.addListener(() => {
+          renderAuthState();
+        });
+      }
+
+      $("loadingState").classList.add("hidden");
+      $("consentState").classList.remove("hidden");
+    }
+
+    $("signUpBtn").addEventListener("click", () => {
+      if (!clerkInstance) return;
+      const returnUrl = window.location.href;
+      clerkInstance.openSignUp({
+        fallbackRedirectUrl: returnUrl,
+        signInFallbackRedirectUrl: returnUrl,
+      });
+    });
+
+    $("signInBtn").addEventListener("click", () => {
+      if (!clerkInstance) return;
+      const returnUrl = window.location.href;
+      clerkInstance.openSignIn({
+        fallbackRedirectUrl: returnUrl,
+        signUpFallbackRedirectUrl: returnUrl,
+      });
+    });
+
+    $("switchAccountBtn").addEventListener("click", async () => {
+      if (!clerkInstance) return;
+      await clerkInstance.signOut();
+      renderAuthState();
+    });
+
+    $("denyBtn").addEventListener("click", redirectDeny);
+    $("denySignedOutBtn").addEventListener("click", redirectDeny);
+
+    $("approveBtn").addEventListener("click", async () => {
+      clearActionError();
+      const btn = $("approveBtn");
+      btn.disabled = true;
+      btn.textContent = "Connecting agent...";
+
+      try {
+        const token = clerkInstance && clerkInstance.session
+          ? await clerkInstance.session.getToken()
+          : null;
+        if (!token) {
+          btn.disabled = false;
+          btn.textContent = "Approve & connect agent";
+          showActionError("Your session expired. Please sign in again.");
+          renderAuthState();
+          return;
+        }
+
+        const res = await fetch("/api/oauth/approve", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: "Bearer " + token,
+          },
+          body: JSON.stringify({
+            client_id: oauthParams.client_id,
+            redirect_uri: oauthParams.redirect_uri,
+            code_challenge: oauthParams.code_challenge,
+            code_challenge_method: oauthParams.code_challenge_method,
+            state: oauthParams.state,
+            scope: oauthParams.scope,
+            resource: oauthParams.resource || undefined,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok || !data.redirect_url) {
+          btn.disabled = false;
+          btn.textContent = "Approve & connect agent";
+          showActionError(data.error_description || data.error || "Could not approve agent authorization.");
+          return;
+        }
+
+        window.location.href = data.redirect_url;
+      } catch (err) {
+        btn.disabled = false;
+        btn.textContent = "Approve & connect agent";
+        showActionError(err && err.message ? err.message : "Network error while approving request.");
+      }
+    });
+
+    boot();
+  </script>
+</body>
+</html>

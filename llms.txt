@@ -1,0 +1,22 @@
+# Prosode (MIT Open Source + Hosted Cloud)
+
+> Private voice LoRAs trained on pure pre-RLHF `Qwen/Qwen3.5-9B-Base` with inference-time NLI semantic fact reranking (`cross-encoder/nli-deberta-v3-small`). Give your coding agent your real writing voice over MCP so messages to PMs, teammates, clients, and prospects read like you wrote them with zero invented facts.
+
+## Hosted Cloud (Skip GPU Setup)
+- Website: https://prosode.dev
+- Remote MCP (Streamable HTTP, Browser OAuth 2.1 + PKCE): https://prosode.dev/v1/mcp
+- Claude Code: `claude mcp add --transport http prosode https://prosode.dev/v1/mcp`
+- Codex CLI: `codex mcp add prosode --url https://prosode.dev/v1/mcp`
+- Pricing: 1st custom voice free + $1 credits, free Gen-2 polish retrain, $10 per extra voice, $0.40/1M input and $1.50/1M output tokens.
+
+## Open-Source Repo Files
+- [README.md](./README.md): Architecture, benchmarks, hosted vs. self-hosted comparison, quickstart.
+- [SKILL.md](./SKILL.md): Complete agent skill for Claude Code, Cursor, Codex, and Antigravity.
+- [AGENTS.md](./AGENTS.md): Autonomous agent repository guide and invariants.
+- [engine/cleanroom.py](./engine/cleanroom.py): Zero-Orphan Cleanroom, `human_faithful_v3` prompts, K=6 anchor guards.
+- [engine/daytona_train_job.py](./engine/daytona_train_job.py): Pure pre-RLHF LoRA fine-tuning pipeline (~3 min on H100/H200).
+- [engine/daytona_infer_server.py](./engine/daytona_infer_server.py): Multi-LoRA vLLM/PEFT FastAPI server + DeBERTa-v3 NLI reranker.
+- [engine/prosode_cli.py](./engine/prosode_cli.py): Local CLI (`clean`, `train`, `serve`, `draft`, `revise`, `list`).
+- [mcp/local_mcp_server.py](./mcp/local_mcp_server.py): Zero-dependency local stdio MCP bridge.
+- [server/](./server/): Full Cloudflare Worker + D1 + R2 + OAuth 2.1 MCP server + `/app` Studio UI.
+- [benchmarks/README.md](./benchmarks/README.md): Verified Pangram 4.1, Imbue, Fast-DetectGPT, Binoculars, slop-score, and hallucination numbers.

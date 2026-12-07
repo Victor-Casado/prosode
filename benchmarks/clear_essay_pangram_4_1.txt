@@ -1,0 +1,13 @@
+So I decided to see if I could make a chat model write in my voice.
+
+My initial attempts were disappointing. I tried prompting frontier chat models to write in my voice, using a style guide and even a page of dozens of examples. But the writing still sounded synthetic.
+
+The reason is that the post-training for chat models includes a step where they're fine-tuned to have a smooth, helpful, agreeable voice. This is done by looking at the probability distribution over tokens and smoothing it to make sure the response doesn't jump around too much. So whatever voice the model has before post-training gets overwritten with the voice of a generic polite assistant. I tried fine-tuning on pairs of AI-generated text and human paraphrases, which should give similar results to using a style guide plus examples, but even that didn't work. The paraphrase adapters all sound like chat models; you can hear the same underlying sentence structure as the original AI-generated text, and Pangram 4.1 scores confirm it.
+
+But after trying a couple different variants, I finally figured out what would work, and it's surprisingly simple. There are two changes:
+
+1. Use pure pre-RLHF base weights, like Qwen3.5-9B-Base. Don't use a chat model at all.
+
+2. Use a very small LoRA trained on a relatively small number of real samples, 20 to 200.
+
+These two changes fix the problem. You get something that sounds human. A small LoRA on 20 to 200 real samples captures the variance in human writing in about 3 minutes of training time.

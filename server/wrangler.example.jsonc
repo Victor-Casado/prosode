@@ -1,0 +1,50 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "prosode",
+  "account_id": "<YOUR_CLOUDFLARE_ACCOUNT_ID>",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "html_handling": "none",
+    "run_worker_first": ["/", "/app", "/app/", "/privacy", "/privacy/", "/terms", "/terms/", "/llms-full.txt"]
+  },
+  "kv_namespaces": [
+    {
+      "binding": "WAITLIST",
+      "id": "<YOUR_WAITLIST_KV_NAMESPACE_ID>"
+    },
+    {
+      "binding": "INFER_SANDBOX",
+      "id": "<YOUR_INFER_SANDBOX_KV_NAMESPACE_ID>"
+    }
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "prosode-db",
+      "database_id": "<YOUR_D1_DATABASE_ID>",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "ADAPTERS",
+      "bucket_name": "prosode-adapters"
+    }
+  ],
+  "vars": {
+    "MAX_CONTEXT_TOKENS": "32000",
+    "INPUT_PRICE_PER_M_CENTS": "40",
+    "OUTPUT_PRICE_PER_M_CENTS": "150",
+    "EXTRA_VOICE_PRICE_CENTS": "1000",
+    "PUBLIC_BASE_URL": "https://your-prosode-domain.example.com",
+    "DEFAULT_BASE_MODEL": "Qwen/Qwen3.5-9B-Base",
+    "RESEND_FROM": "Prosode <hello@your-prosode-domain.example.com>",
+    "DAYTONA_API_URL": "https://app.daytona.io/api",
+    "DAYTONA_INFER_SNAPSHOT": "prosode-infer-v3",
+    "WARM_INFERENCE": "false",
+    "R2_BUCKET": "prosode-adapters"
+  }
+}

@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Terms of Service - Prosode</title>
+  <meta name="description" content="Terms governing use of Prosode voice fine-tuning, MCP server, and drafting API." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='2' y='14' width='4' height='12' rx='1' fill='%23111210'/%3E%3Crect x='10' y='4' width='4' height='22' rx='1' fill='%23111210'/%3E%3Crect x='18' y='10' width='4' height='8' rx='1' fill='%230E6245'/%3E%3Crect x='26' y='12' width='4' height='14' rx='1' fill='%23111210'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Instrument+Sans:wght@500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #F8F8F6;
+      --surface: #FFFFFF;
+      --border: #E2E2DC;
+      --ink: #111210;
+      --ink-secondary: #444742;
+      --ink-muted: #575A54;
+      --accent: #0E6245;
+      --font-display: 'Instrument Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-sans: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+      --radius-md: 12px;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background-color: var(--bg);
+      background-image: url('/assets/paper-grain.webp');
+      background-repeat: repeat;
+      background-size: 512px 512px;
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 15.5px;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    header {
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+    }
+
+    .header-inner {
+      max-width: 760px;
+      margin: 0 auto;
+      padding: 16px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      font-family: var(--font-display);
+      font-size: 17px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+      text-decoration: none;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      font-size: 14px;
+    }
+
+    .nav-links a {
+      color: var(--ink-secondary);
+      text-decoration: none;
+    }
+
+    .nav-links a:hover { color: var(--ink); }
+
+    main {
+      max-width: 760px;
+      margin: 40px auto 72px;
+      padding: 0 24px;
+    }
+
+    .doc-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 36px 32px;
+    }
+
+    h1 {
+      margin: 0 0 8px;
+      font-family: var(--font-display);
+      font-size: 32px;
+      font-weight: 600;
+      letter-spacing: -0.025em;
+      line-height: 1.2;
+    }
+
+    .meta {
+      margin: 0 0 28px;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      color: var(--ink-muted);
+    }
+
+    h2 {
+      margin: 28px 0 10px;
+      font-family: var(--font-display);
+      font-size: 19px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+    }
+
+    p, li {
+      color: var(--ink-secondary);
+      margin: 0 0 12px;
+      max-width: 65ch;
+    }
+
+    ul {
+      padding-left: 20px;
+      margin: 0 0 14px;
+    }
+
+    a {
+      color: var(--accent);
+      transition: opacity 150ms ease;
+    }
+
+    a:hover { opacity: 0.85; }
+    a:active { opacity: 0.7; }
+    a:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+      border-radius: 3px;
+    }
+    a[aria-disabled="true"], button:disabled {
+      opacity: 0.45;
+      pointer-events: none;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition: none !important; }
+    }
+
+    footer {
+      max-width: 760px;
+      margin: 0 auto 48px;
+      padding: 0 24px;
+      display: flex;
+      justify-content: space-between;
+      gap: 16px;
+      font-size: 13px;
+      color: var(--ink-muted);
+    }
+
+    footer a {
+      color: var(--ink-secondary);
+      text-decoration: none;
+    }
+
+    @media (max-width: 640px) {
+      .doc-card { padding: 24px 20px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="header-inner">
+      <a class="brand" href="/">
+        <svg width="20" height="20" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <rect x="2" y="14" width="4" height="12" rx="1" fill="currentColor" />
+          <rect x="10" y="4" width="4" height="22" rx="1" fill="currentColor" />
+          <rect x="18" y="10" width="4" height="8" rx="1" fill="var(--accent)" />
+          <rect x="26" y="12" width="4" height="14" rx="1" fill="currentColor" />
+        </svg>
+        <span>prosode</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="/privacy">Privacy</a>
+        <a href="/app">Workspace</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <article class="doc-card">
+      <h1>Terms of Service</h1>
+      <p class="meta">Effective December 5, 2026 · Thalient Labs Inc. (prosode.dev)</p>
+
+      <p>When you create an account or call the Prosode API or MCP server, you agree to these terms.</p>
+
+      <h2>1. The service</h2>
+      <p>Prosode offers on-demand fine-tuning of private voice adapters from your writing samples and metered text drafting over HTTP and MCP.</p>
+
+      <h2>2. Your content and ownership</h2>
+      <p class="max-w-prose">You own and control all writing samples you upload and all text generated by your voice models. You warrant that you have the right to submit the samples you upload and agree not to use Prosode to impersonate another individual without authorization, commit fraud, send unlawful spam, or violate applicable law.</p>
+
+      <h2>3. Pricing, free tier, and credits</h2>
+      <ul>
+        <li>New workspaces receive 1 free custom voice fine-tune and $1.00 in starter drafting credits.</li>
+        <li>Each additional custom voice fine-tune or Generation 2 retrain is $10 flat.</li>
+        <li>Metered drafting is billed against prepaid credits at $0.40 per million input tokens and $1.50 per million output tokens (up to 32k context tokens per request).</li>
+        <li>Prepaid credits do not expire while your account remains open and are non-refundable once consumed, except where required by law or in the case of a verified billing error.</li>
+      </ul>
+
+      <h2>4. Acceptable use and rate limits</h2>
+      <p>Do not attempt to reverse-engineer our infrastructure, bypass rate or concurrency limits, exploit free-tier allocations across duplicate accounts, or use Prosode to produce illegal, abusive, or deceptive content. We may suspend accounts that violate these limits.</p>
+
+      <h2>5. Availability and warranty disclaimer</h2>
+      <p class="max-w-prose">Prosode is offered on an "as is" and "as available" basis. Because GPU sandboxes scale down to zero when idle, the first drafting call after an idle period may see a brief warm-up delay. To the fullest extent permitted by law, Thalient Labs Inc. is not liable for indirect, incidental, or consequential damages, and total aggregate liability will not exceed the amount you paid Prosode in the preceding 12 months.</p>
+
+      <h2>6. Contact</h2>
+      <p>For billing, enterprise weight exports, or legal inquiries, contact <a href="mailto:hello@prosode.dev">hello@prosode.dev</a>.</p>
+    </article>
+  </main>
+
+  <footer>
+    <span>Thalient Labs Inc. · prosode.dev</span>
+    <span><a href="/privacy">Privacy Policy</a> · <a href="mailto:hello@prosode.dev">hello@prosode.dev</a></span>
+  </footer>
+</body>
+</html>

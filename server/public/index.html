@@ -1,0 +1,2611 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Prosode - Fine-tuned voice models trained on your text.</title>
+  <meta name="description" content="Train your own private voice model on 20-200 real emails, posts, or articles in about 3 minutes. MCP-first for coding agents, plus an OpenAI-compatible HTTP API. First voice free + $1 in starter credits." />
+  <link rel="canonical" href="https://prosode.dev/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Prosode" />
+  <meta property="og:url" content="https://prosode.dev/" />
+  <meta property="og:title" content="Prosode - Fine-tuned voice models trained on your text." />
+  <meta property="og:description" content="Train your own private voice model on 20-200 real emails, posts, or articles in about 3 minutes. MCP-first for Claude Code, Cursor, Codex, and Antigravity, plus an OpenAI-compatible HTTP API." />
+  <meta property="og:image" content="https://prosode.dev/assets/og-card.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Prosode - Fine-tuned voice models trained on your text." />
+  <meta name="twitter:description" content="Train your own private voice model on 20-200 real emails, posts, or articles in about 3 minutes. First voice free + $1 in starter credits." />
+  <meta name="twitter:image" content="https://prosode.dev/assets/og-card.png" />
+  <link rel="alternate" type="text/markdown" href="https://prosode.dev/llms.txt" title="Prosode LLM Documentation" />
+  <link rel="alternate" type="application/rss+xml" href="https://prosode.dev/blog/rss.xml" title="Prosode Blog RSS" />
+  <link rel="describedby" href="https://prosode.dev/.well-known/mcp/server-card.json" type="application/json" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "Organization",
+        "@id": "https://prosode.dev/#organization",
+        "name": "Prosode",
+        "url": "https://prosode.dev/",
+        "logo": {
+          "@type": "ImageObject",
+          "url": "https://prosode.dev/assets/og-card.png",
+          "width": 1200,
+          "height": 630
+        },
+        "email": "hello@prosode.dev",
+        "description": "Private fine-tuned writing voice models trained on pure pre-RLHF Qwen3.5-9B-Base weights in about 3 minutes, served over Browser OAuth 2.1 MCP and an OpenAI-compatible HTTP API.",
+        "contactPoint": {
+          "@type": "ContactPoint",
+          "email": "hello@prosode.dev",
+          "contactType": "customer support"
+        }
+      },
+      {
+        "@type": "WebSite",
+        "@id": "https://prosode.dev/#website",
+        "name": "Prosode",
+        "url": "https://prosode.dev/",
+        "description": "Train private fine-tuned writing voice models on 20 to 200 real emails, posts, or articles in about 3 minutes.",
+        "publisher": {
+          "@id": "https://prosode.dev/#organization"
+        }
+      },
+      {
+        "@type": "SoftwareApplication",
+        "@id": "https://prosode.dev/#app",
+        "name": "Prosode",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "Web, macOS, Windows, Linux",
+        "url": "https://prosode.dev/",
+        "description": "Fine-tuned private writing voice models trained on 20 to 200 real emails, posts, or articles using pure pre-RLHF Qwen3.5-9B-Base LoRA adapters. Connect over Streamable HTTP MCP with Browser OAuth 2.1 or an OpenAI-compatible HTTP API.",
+        "publisher": {
+          "@id": "https://prosode.dev/#organization"
+        },
+        "offers": [
+          {
+            "@type": "Offer",
+            "name": "First Custom Voice + $1 Starter Credits",
+            "price": "0",
+            "priceCurrency": "USD",
+            "description": "Your first custom voice fine-tune is free, including automated text cleanup, $1 in starter drafting credits, and 1 free Gen-2 polish retrain."
+          },
+          {
+            "@type": "Offer",
+            "name": "Additional Voice or Gen 3+ Retrain",
+            "price": "10.00",
+            "priceCurrency": "USD",
+            "description": "Flat $10 per additional channel voice (each includes 1 free Gen-2 polish retrain) or Gen 3+ retrain. Training completes in about 3 minutes."
+          },
+          {
+            "@type": "Offer",
+            "name": "Metered Input Tokens",
+            "price": "0.40",
+            "priceCurrency": "USD",
+            "description": "$0.40 per 1M input tokens across a 32k context window.",
+            "priceSpecification": {
+              "@type": "UnitPriceSpecification",
+              "price": 0.40,
+              "priceCurrency": "USD",
+              "referenceQuantity": {
+                "@type": "QuantitativeValue",
+                "value": 1000000,
+                "unitText": "input tokens"
+              }
+            }
+          },
+          {
+            "@type": "Offer",
+            "name": "Metered Output Tokens",
+            "price": "1.50",
+            "priceCurrency": "USD",
+            "description": "$1.50 per 1M output tokens across a 32k context window.",
+            "priceSpecification": {
+              "@type": "UnitPriceSpecification",
+              "price": 1.50,
+              "priceCurrency": "USD",
+              "referenceQuantity": {
+                "@type": "QuantitativeValue",
+                "value": 1000000,
+                "unitText": "output tokens"
+              }
+            }
+          }
+        ],
+        "featureList": [
+          "Streamable HTTP MCP server (https://prosode.dev/v1/mcp) with Browser OAuth 2.1 (PKCE) and zero API keys in prompts",
+          "Private LoRA adapters trained on pure pre-RLHF Qwen3.5-9B-Base weights",
+          "Automated 3-minute training pipeline from 20 to 200 real writing samples",
+          "1 free Gen-2 polish retrain included per voice from cloud-saved edits",
+          "OpenAI-compatible HTTP API (/v1/chat/completions) and direct /v1/draft endpoint",
+          "32k token context window for long email threads, notes, and reference documents",
+          "Automated cleanroom stripping of quoted reply chains, mobile signatures, and boilerplate",
+          "In-browser AI workspace at https://prosode.dev/app"
+        ]
+      },
+      {
+        "@type": "HowTo",
+        "@id": "https://prosode.dev/#howto",
+        "name": "How to train and draft with a private writing voice model on Prosode",
+        "description": "Collect 20 to 200 real writing samples, train a private pre-RLHF Qwen3.5-9B-Base LoRA adapter in about 3 minutes, and draft via Browser OAuth 2.1 MCP or the in-browser workspace.",
+        "totalTime": "PT3M",
+        "step": [
+          {
+            "@type": "HowToStep",
+            "position": 1,
+            "name": "Collect 20 to 200 real writing samples",
+            "text": "Gather 20 to 200 real emails, posts, or articles for one channel, or have your coding agent pull them from your Sent folder or a reference archive. Prosode strips quoted email chains, mobile signatures, and stray links automatically before training."
+          },
+          {
+            "@type": "HowToStep",
+            "position": 2,
+            "name": "Train a private LoRA adapter in about 3 minutes",
+            "text": "Prosode fine-tunes a private LoRA adapter directly on pure pre-RLHF Qwen3.5-9B-Base weights in about 3 minutes, capturing your real sentence length, rhythm, and word choice without chat-assistant polish."
+          },
+          {
+            "@type": "HowToStep",
+            "position": 3,
+            "name": "Draft via Browser OAuth 2.1 MCP or the in-browser AI workspace",
+            "text": "Connect Claude Code, Cursor, Codex CLI, or Antigravity to https://prosode.dev/v1/mcp using Browser OAuth 2.1, open the in-browser workspace at https://prosode.dev/app, or call the OpenAI-compatible HTTP API to translate completed drafts 1-to-1 into your voice across a 32k context window."
+          }
+        ]
+      },
+      {
+        "@type": "FAQPage",
+        "@id": "https://prosode.dev/#faq",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "Why does Prosode train on pure pre-RLHF base weights instead of an instruct model?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Chat-tuned models carry strong RLHF habits like symmetrical lists, hedge phrases, and generic transitions that persist even after fine-tuning. Prosode trains private LoRA adapters on pure pre-RLHF Qwen3.5-9B-Base weights so your 20 to 200 real writing samples define the cadence directly."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "How many writing samples do I need, and how long does training take?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Provide 20 to 200 real emails, posts, or articles written for one channel. Prosode removes quoted reply chains, mobile signatures, and stray boilerplate automatically, then finishes training your private LoRA voice adapter in about 3 minutes."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "How do I connect my voice model to Claude Code, Cursor, or Codex CLI?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Add the Streamable HTTP MCP endpoint at https://prosode.dev/v1/mcp in Claude Code, Cursor, Codex CLI, or Antigravity. Authentication runs through Browser OAuth 2.1 (PKCE) with zero API keys stored in prompts or config files, and you can also draft in the browser workspace at https://prosode.dev/app or via the OpenAI-compatible HTTP API."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "How does Prosode pricing work?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Your first custom voice is free and includes $1 in starter drafting credits plus 1 free Gen-2 polish retrain. Each additional channel voice (with its own 1 free Gen-2 polish retrain) or Gen 3+ retrain costs $10 flat. Metered drafting is billed at $0.40 per 1M input tokens and $1.50 per 1M output tokens across a 32k context window."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "What is a Gen-2 polish retrain, and is my writing data kept private?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Every voice includes 1 free Gen-2 polish retrain: save human or agent edits back to the cloud as you review drafts, then retrain once to remove recurring phrasing habits with zero downtime. All training samples and LoRA weights remain isolated to your private account and are never pooled across customers."
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='2' y='14' width='4' height='12' rx='1' fill='%23111210'/%3E%3Crect x='10' y='4' width='4' height='22' rx='1' fill='%23111210'/%3E%3Crect x='18' y='10' width='4' height='8' rx='1' fill='%230E6245'/%3E%3Crect x='26' y='12' width='4' height='14' rx='1' fill='%23111210'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Instrument+Sans:wght@500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #F8F8F6;
+      --surface: #FFFFFF;
+      --surface-subtle: #F1F1EE;
+      --surface-frost: rgba(255, 255, 255, 0.92);
+      --surface-topbar: #FFFFFF;
+      --border: #E2E2DC;
+      --border-strong: #C5C5BC;
+      --ink: #111210;
+      --ink-secondary: #444742;
+      --ink-muted: #575A54;
+      --accent: #0E6245;
+      --accent-hover: #0B4F37;
+      --accent-soft: #E7F3EE;
+      --accent-tint: rgba(14, 98, 69, 0.045);
+      --accent-border: #B7DEC9;
+      --accent-fg: #FFFFFF;
+      --flag: #A33E24;
+      --flag-soft: #F9ECE8;
+      --flag-border: #E6BFB5;
+      --obsidian: #0C0D0C;
+      --graphite: #141514;
+      --carbon-inset: #1B1D1B;
+      --obsidian-border: #262825;
+      --obsidian-border-strong: #3B3E3A;
+      --chalk: #F2F2EE;
+      --chalk-muted: #B4B7B0;
+      --viridian-dark: #3FC68C;
+      --brand-claude: #D97757;
+      --scrim: rgba(17, 18, 16, 0.35);
+      --font-display: 'Instrument Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-sans: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+      --radius-xs: 4px;
+      --radius-sm: 8px;
+      --radius-md: 12px;
+      --radius-pill: 999px;
+      --space-1: 4px;
+      --space-2: 8px;
+      --space-3: 12px;
+      --space-4: 16px;
+      --space-5: 20px;
+      --space-6: 24px;
+      --space-8: 32px;
+      --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+      --dur-fast: 150ms;
+    }
+
+    .dark {
+      --surface-dark: #0C0D0C;
+      --surface-dark-elevated: #141514;
+      --surface-dark-inset: #1B1D1B;
+      --border-dark: #262825;
+      --ink-dark: #F2F2EE;
+      --ink-dark-secondary: #B4B7B0;
+      --accent-dark: #3FC68C;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      background-color: var(--bg);
+      background-image: url('/assets/paper-grain.webp');
+      background-repeat: repeat;
+      background-size: 512px 512px;
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 15.5px;
+      font-weight: 400;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a {
+      color: inherit;
+    }
+
+    a, button, input, select {
+      transition: color var(--dur-fast) var(--ease-out),
+        background-color var(--dur-fast) var(--ease-out),
+        border-color var(--dur-fast) var(--ease-out),
+        opacity var(--dur-fast) var(--ease-out),
+        transform var(--dur-fast) var(--ease-out);
+    }
+
+    a:hover, button:hover {
+      opacity: 0.92;
+    }
+
+    a:focus-visible,
+    button:focus-visible,
+    input:focus-visible,
+    select:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    a:active,
+    button:active {
+      transform: translateY(1px);
+    }
+
+    button:disabled,
+    input:disabled,
+    select:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+      transform: none;
+    }
+
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+
+    .mono {
+      font-family: var(--font-mono);
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    .max-w-prose {
+      max-width: 62ch;
+    }
+
+    /* Brand Lockup */
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: var(--ink);
+      font-family: var(--font-display);
+      font-size: 19px;
+      font-weight: 600;
+      letter-spacing: -0.035em;
+    }
+
+    .brand:hover {
+      opacity: 1;
+    }
+
+    /* Buttons: unified geometry across all variants */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      height: 40px;
+      padding: 0 18px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--ink);
+      background: var(--ink);
+      color: var(--accent-fg);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      font-weight: 500;
+      line-height: 1;
+      white-space: nowrap;
+      text-decoration: none;
+      cursor: pointer;
+    }
+
+    .btn:hover {
+      background: var(--ink-secondary);
+      border-color: var(--ink-secondary);
+      opacity: 1;
+    }
+
+    .btn-accent {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--accent-fg);
+    }
+
+    .btn-accent:hover {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+      opacity: 1;
+    }
+
+    .btn-ghost {
+      background: var(--surface);
+      color: var(--ink);
+      border-color: var(--border-strong);
+    }
+
+    .btn-ghost:hover {
+      background: var(--surface-subtle);
+      border-color: var(--ink);
+      opacity: 1;
+    }
+
+    .text-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--accent);
+      text-decoration: none;
+    }
+
+    .text-link:hover {
+      text-decoration: underline;
+      opacity: 1;
+    }
+
+    /* ===================================================================== */
+    /* HYPERBROWSER-INSPIRED 3-COLUMN EDITORIAL SHELL & HAIRLINE RAILS       */
+    /* ===================================================================== */
+    .mobile-topbar {
+      display: none;
+    }
+
+    .page-grid {
+      max-width: 1220px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: 232px minmax(0, 740px) 176px;
+      justify-content: center;
+      min-height: 100vh;
+    }
+
+    /* Left Fixed/Sticky Navigation Rail */
+    .left-rail {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      border-right: 1px solid var(--border);
+      padding: 48px 24px 32px 24px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .rail-top {
+      display: flex;
+      flex-direction: column;
+      gap: 28px;
+    }
+
+    .rail-nav {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .rail-link {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 7px 0;
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--ink-secondary);
+      text-decoration: none;
+    }
+
+    .rail-link:hover {
+      color: var(--ink);
+      opacity: 1;
+    }
+
+    .rail-link.active {
+      color: var(--accent);
+    }
+
+    .rail-sub {
+      padding-left: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      margin-bottom: 6px;
+    }
+
+    .rail-sub a {
+      padding: 5px 0;
+      font-size: 13.5px;
+      color: var(--ink-muted);
+      text-decoration: none;
+    }
+
+    .rail-sub a:hover {
+      color: var(--ink);
+      opacity: 1;
+    }
+
+    .rail-footer {
+      border-top: 1px solid var(--border);
+      padding-top: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .mode-switch {
+      display: inline-flex;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-xs);
+      background: var(--surface);
+      padding: 2px;
+      width: fit-content;
+    }
+
+    .mode-btn {
+      padding: 5px 11px;
+      border: none;
+      border-radius: var(--radius-xs);
+      background: var(--surface);
+      color: var(--ink-muted);
+      font-family: var(--font-sans);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .mode-btn:hover {
+      color: var(--ink);
+    }
+
+    .mode-btn[aria-pressed="true"] {
+      background: var(--ink);
+      color: var(--accent-fg);
+    }
+
+    /* Center Editorial Column */
+    .main-container {
+      position: relative;
+      padding: 48px 36px 72px 36px;
+      min-width: 0;
+    }
+
+    /* Right Floating Index Rail */
+    .right-rail {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      padding: 52px 16px 32px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .index-list {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      border-left: 1px solid var(--border);
+    }
+
+    .index-list a {
+      display: block;
+      padding: 5px 0 5px 14px;
+      margin-left: -1px;
+      border-left: 2px solid transparent;
+      font-size: 13px;
+      color: var(--ink-muted);
+      text-decoration: none;
+    }
+
+    .index-list a:hover {
+      color: var(--ink);
+      border-left-color: var(--border-strong);
+      opacity: 1;
+    }
+
+    .index-list a.active {
+      color: var(--ink);
+      font-weight: 500;
+      border-left-color: var(--accent);
+      opacity: 1;
+    }
+
+    .index-cta {
+      margin-top: 6px;
+      padding-left: 14px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--accent);
+      text-decoration: none;
+    }
+
+    .index-cta:hover {
+      text-decoration: underline;
+    }
+
+    /* ===================================================================== */
+    /* TYPOGRAPHY & SECTION RHYTHM                                           */
+    /* ===================================================================== */
+    h1 {
+      margin: 0 0 18px;
+      font-family: var(--font-display);
+      font-size: clamp(2.125rem, 3.6vw, 2.85rem);
+      font-weight: 500;
+      line-height: 1.06;
+      letter-spacing: -0.03em;
+      color: var(--ink);
+      max-width: 19ch;
+    }
+
+    h2 {
+      margin: 0 0 12px;
+      font-family: var(--font-display);
+      font-size: clamp(1.5rem, 2.4vw, 1.85rem);
+      font-weight: 500;
+      line-height: 1.15;
+      letter-spacing: -0.025em;
+      color: var(--ink);
+    }
+
+    h3 {
+      margin: 0 0 8px;
+      font-family: var(--font-display);
+      font-size: 17px;
+      font-weight: 600;
+      line-height: 1.3;
+      letter-spacing: -0.01em;
+      color: var(--ink);
+    }
+
+    .hero-lead {
+      margin: 0 0 24px;
+      font-size: 16.5px;
+      line-height: 1.58;
+      color: var(--ink-secondary);
+      max-width: 58ch;
+    }
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .hero-note {
+      margin: 14px 0 0;
+      font-size: 13.5px;
+      color: var(--ink-muted);
+    }
+
+    .section-band {
+      margin-top: 56px;
+      padding-top: 36px;
+      border-top: 1px solid var(--border);
+    }
+
+    /* Hero Watercolor Plate + Frosted Press Sheet Statement */
+    .hero-plate {
+      margin-top: 32px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      background-color: var(--bg);
+      background-image: url('/assets/hero-wash.webp');
+      background-size: cover;
+      background-position: center;
+      padding: 44px 32px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .press-panel {
+      background: var(--surface-frost);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 24px 28px;
+      max-width: 500px;
+      width: 100%;
+    }
+
+    .press-panel p {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 19px;
+      font-weight: 500;
+      line-height: 1.38;
+      letter-spacing: -0.015em;
+      color: var(--ink);
+    }
+
+    /* Asymmetric 3-Metric Bento Grid (Hyperbrowser .home-stats) */
+    .stats-bento {
+      margin-top: 16px;
+      display: grid;
+      grid-template-columns: 1.08fr 1fr;
+      gap: 12px;
+    }
+
+    .stat-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .stat-card-tall {
+      grid-row: span 2;
+    }
+
+    .stat-kicker {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--ink-muted);
+      margin: 0;
+    }
+
+    .stat-big {
+      margin: 6px 0 4px;
+      font-family: var(--font-display);
+      font-size: clamp(2.5rem, 4vw, 3.25rem);
+      font-weight: 500;
+      line-height: 1;
+      letter-spacing: -0.04em;
+      color: var(--ink);
+    }
+
+    .stat-med {
+      margin: 6px 0 4px;
+      font-family: var(--font-display);
+      font-size: clamp(1.75rem, 2.8vw, 2.25rem);
+      font-weight: 500;
+      line-height: 1.05;
+      letter-spacing: -0.035em;
+      color: var(--ink);
+    }
+
+    .stat-unit {
+      font-size: 18px;
+      font-weight: 500;
+      color: var(--ink-secondary);
+      margin-left: 4px;
+      letter-spacing: -0.01em;
+    }
+
+    .stat-caption {
+      margin: 0;
+      font-size: 13.5px;
+      line-height: 1.45;
+      color: var(--ink-secondary);
+    }
+
+    /* Minimal Cadence Matrix inside tall bento card */
+    .cadence-matrix {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 6px;
+      padding-top: 8px;
+    }
+
+    .cadence-tile {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-xs);
+      background: var(--surface-subtle);
+      height: 36px;
+      padding: 6px;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      gap: 3px;
+    }
+
+    .cadence-tile span {
+      display: block;
+      width: 3px;
+      border-radius: 1px;
+      background: var(--border-strong);
+    }
+
+    .cadence-tile.active {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+    }
+
+    .cadence-tile.active span.vir {
+      background: var(--accent);
+    }
+
+    /* ===================================================================== */
+    /* VOICE COMPARISON WORKBENCH                                            */
+    /* ===================================================================== */
+    .tab-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin: 20px 0 14px;
+    }
+
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .tab {
+      padding: 7px 14px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink-secondary);
+      font-family: var(--font-sans);
+      font-size: 13.5px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .tab:hover {
+      border-color: var(--border-strong);
+      color: var(--ink);
+    }
+
+    .tab[aria-selected="true"] {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--accent);
+    }
+
+    .workbench-frame {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      background: var(--surface);
+      overflow: hidden;
+    }
+
+    .window-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 16px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface-subtle);
+    }
+
+    .window-dots {
+      display: inline-flex;
+      gap: 6px;
+    }
+
+    .window-dots span {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--border-strong);
+    }
+
+    .window-title {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--ink-muted);
+    }
+
+    .context-prompt {
+      margin: 0;
+      padding: 12px 18px;
+      background: var(--surface-subtle);
+      border-bottom: 1px solid var(--border);
+      font-size: 13.5px;
+      line-height: 1.55;
+      color: var(--ink-secondary);
+    }
+
+    .context-prompt strong {
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    .compare {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+    }
+
+    .col {
+      padding: 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .col:first-child {
+      border-right: 1px solid var(--border);
+      background: var(--surface-subtle);
+    }
+
+    .col-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .col-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .col-meta {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--ink-muted);
+    }
+
+    .sample-text {
+      margin: 0;
+      font-size: 14.5px;
+      line-height: 1.65;
+      color: var(--ink);
+      white-space: pre-line;
+      flex: 1;
+    }
+
+    .col:first-child .sample-text {
+      color: var(--ink-secondary);
+    }
+
+    .col-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--ink-muted);
+      flex-wrap: wrap;
+    }
+
+    .pill-human {
+      display: inline-block;
+      padding: 3px 8px;
+      border-radius: var(--radius-xs);
+      border: 1px solid var(--accent-border);
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-weight: 500;
+    }
+
+    .pill-ai {
+      display: inline-block;
+      padding: 3px 8px;
+      border-radius: var(--radius-xs);
+      border: 1px solid var(--flag-border);
+      background: var(--flag-soft);
+      color: var(--flag);
+      font-weight: 500;
+    }
+
+    /* ===================================================================== */
+    /* PROSE, STEPS RAIL & 2x2 OPERATIONS BENTO                              */
+    /* ===================================================================== */
+    .prose-block p {
+      margin: 0 0 14px;
+      color: var(--ink-secondary);
+      font-size: 15.5px;
+      line-height: 1.66;
+      max-width: 62ch;
+    }
+
+    .prose-block p:last-child {
+      margin-bottom: 0;
+    }
+
+    .steps-rail {
+      margin: 28px 0 0;
+      padding: 0;
+      list-style: none;
+      border-top: 1px solid var(--border);
+    }
+
+    .steps-rail li {
+      display: grid;
+      grid-template-columns: 36px minmax(0, 1fr);
+      gap: 16px;
+      padding: 18px 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .step-num {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--accent);
+      padding-top: 2px;
+    }
+
+    .step-body strong {
+      display: block;
+      margin-bottom: 4px;
+      font-family: var(--font-display);
+      font-size: 16px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .step-body p {
+      margin: 0;
+      font-size: 14.5px;
+      line-height: 1.58;
+      color: var(--ink-secondary);
+      max-width: 58ch;
+    }
+
+    /* 2x2 Bento Operations Grid (Hyperbrowser .home-operations-grid) */
+    .bento-2x2 {
+      margin-top: 28px;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .bento-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 14px;
+    }
+
+    .bento-card-tinted {
+      background-color: var(--surface);
+      background-image: radial-gradient(ellipse at 0 0, var(--accent-tint), transparent 80%);
+    }
+
+    .bento-card p {
+      margin: 0;
+      font-size: 14px;
+      line-height: 1.55;
+      color: var(--ink-secondary);
+    }
+
+    .bento-arrow {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      color: var(--accent);
+      text-decoration: none;
+    }
+
+    .bento-arrow:hover {
+      text-decoration: underline;
+    }
+
+    /* ===================================================================== */
+    /* OBSIDIAN PRESS DARK DEVELOPER & MCP SHOWCASE                          */
+    /* ===================================================================== */
+    .dev-pill-row {
+      margin-top: 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .onboard-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      height: 40px;
+      padding: 0 18px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      font-weight: 500;
+      line-height: 1;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+
+    .onboard-pill:hover {
+      background: var(--surface-subtle);
+      border-color: var(--ink);
+      opacity: 1;
+    }
+
+    .onboard-pill-sep {
+      width: 1px;
+      height: 16px;
+      background: var(--border);
+      flex-shrink: 0;
+    }
+
+    .onboard-pill-icons {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .agent-icon {
+      display: inline-block;
+      width: 16px;
+      height: 16px;
+      flex-shrink: 0;
+    }
+
+    .icon-claude {
+      fill: var(--brand-claude);
+    }
+
+    .icon-codex,
+    .icon-cursor {
+      color: var(--ink);
+    }
+
+    .icon-mcp {
+      fill: var(--accent);
+    }
+
+    .obsidian-showcase {
+      margin-top: 14px;
+      background-color: var(--obsidian);
+      background-image: url('/assets/ink-wash-dark.webp');
+      background-size: cover;
+      background-position: right bottom;
+      border: 1px solid var(--obsidian-border);
+      border-radius: var(--radius-md);
+      padding: 22px;
+      color: var(--chalk);
+    }
+
+    .obsidian-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+
+    .obsidian-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .obsidian-tab {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--obsidian-border-strong);
+      background: var(--graphite);
+      color: var(--chalk-muted);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .obsidian-tab .agent-icon {
+      width: 14px;
+      height: 14px;
+    }
+
+    .obsidian-tab .icon-codex,
+    .obsidian-tab .icon-cursor {
+      color: currentColor;
+    }
+
+    .obsidian-tab .icon-mcp {
+      fill: var(--viridian-dark);
+    }
+
+    .obsidian-tab:hover {
+      color: var(--chalk);
+      background: var(--carbon-inset);
+      border-color: var(--chalk-muted);
+    }
+
+    .obsidian-tab[aria-selected="true"] {
+      background: var(--carbon-inset);
+      border-color: var(--viridian-dark);
+      color: var(--viridian-dark);
+    }
+
+    .obsidian-helper {
+      margin: 0 0 12px;
+      font-size: 13px;
+      line-height: 1.5;
+      color: inherit;
+      opacity: 0.82;
+    }
+
+    .obsidian-copy {
+      padding: 6px 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--obsidian-border-strong);
+      background: var(--graphite);
+      color: var(--chalk);
+      font-family: var(--font-sans);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .obsidian-copy:hover {
+      background: var(--carbon-inset);
+      border-color: var(--chalk-muted);
+    }
+
+    .obsidian-pre {
+      margin: 0;
+      padding: 18px;
+      background: var(--graphite);
+      border: 1px solid var(--obsidian-border);
+      border-radius: var(--radius-sm);
+      font-family: var(--font-mono);
+      font-size: 13px;
+      line-height: 1.65;
+      color: var(--chalk);
+      overflow-x: auto;
+      white-space: pre;
+    }
+
+    /* ===================================================================== */
+    /* PRICING STRIP (HYPERBROWSER 3-COL HAIRLINE) & MOTIF WAITLIST CTA      */
+    /* ===================================================================== */
+    .pricing-strip {
+      margin-top: 24px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      overflow: hidden;
+    }
+
+    .pricing-col {
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .pricing-col + .pricing-col {
+      border-left: 1px solid var(--border);
+    }
+
+    .pricing-tier {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--ink-muted);
+    }
+
+    .pricing-figure {
+      font-family: var(--font-display);
+      font-size: 26px;
+      font-weight: 500;
+      letter-spacing: -0.025em;
+      color: var(--ink);
+    }
+
+    .pricing-sub {
+      font-size: 13px;
+      color: var(--ink-secondary);
+      line-height: 1.45;
+    }
+
+    .pricing-foot-row {
+      margin-top: 14px;
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .pricing-foot-row p {
+      margin: 0;
+      font-size: 14px;
+      color: var(--ink-secondary);
+    }
+
+    /* Pricing + Waitlist Split + Closing Watercolor Motif Banner */
+    .pricing-waitlist-split {
+      margin-top: 28px;
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 24px;
+    }
+
+    .motif-cta-plate {
+      margin-top: 32px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      background-color: var(--bg);
+      background-image: url('/assets/motif-wash.webp');
+      background-size: cover;
+      background-position: right bottom;
+      padding: 36px 28px;
+    }
+
+    .motif-copy-card {
+      background: var(--surface-frost);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 26px;
+      max-width: 440px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .motif-copy-card p {
+      margin: 0;
+      font-size: 14.5px;
+      line-height: 1.58;
+      color: var(--ink-secondary);
+    }
+
+    .signup-form {
+      margin-top: 24px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 24px;
+    }
+
+    .signup-form-grid {
+      display: grid;
+      grid-template-columns: 1.2fr 1fr auto;
+      gap: 12px;
+      align-items: end;
+    }
+
+    .signup-form h3 {
+      margin: 0 0 14px;
+    }
+
+    .field {
+      margin-bottom: 0;
+    }
+
+    .field label {
+      display: block;
+      margin-bottom: 5px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--ink-secondary);
+    }
+
+    .field input,
+    .field select {
+      width: 100%;
+      padding: 9px 12px;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      background: var(--surface);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 14px;
+    }
+
+    .field input:hover,
+    .field select:hover {
+      border-color: var(--ink-secondary);
+    }
+
+    .form-msg {
+      margin: 10px 0 0;
+      font-size: 13px;
+      color: var(--accent);
+      min-height: 18px;
+    }
+
+    /* Agent Mode Markdown Panel */
+    .agent-panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 24px;
+    }
+
+    .agent-panel-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 14px;
+      margin-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .agent-md {
+      margin: 0;
+      font-family: var(--font-mono);
+      font-size: 13px;
+      line-height: 1.65;
+      color: var(--ink);
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    /* ===================================================================== */
+    /* FULL-BLEED FOOTER (HYPERBROWSER 3-COLUMN GRID)                        */
+    /* ===================================================================== */
+    .site-footer {
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+      padding: 44px 24px 36px;
+    }
+
+    .footer-inner {
+      max-width: 1140px;
+      margin: 0 auto;
+    }
+
+    .footer-grid {
+      display: grid;
+      grid-template-columns: 1.4fr repeat(3, minmax(0, 1fr));
+      gap: 32px;
+      padding-bottom: 32px;
+    }
+
+    .footer-tagline {
+      margin: 10px 0 16px;
+      font-size: 14px;
+      color: var(--ink-secondary);
+      max-width: 30ch;
+    }
+
+    .footer-col-title {
+      margin: 0 0 12px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 500;
+      letter-spacing: 0.05em;
+      color: var(--ink-muted);
+    }
+
+    .footer-links {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .footer-links a {
+      font-size: 13.5px;
+      color: var(--ink-secondary);
+      text-decoration: none;
+    }
+
+    .footer-links a:hover {
+      color: var(--ink);
+    }
+
+    .footer-bottom {
+      border-top: 1px solid var(--border);
+      padding-top: 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      font-size: 12.5px;
+      color: var(--ink-muted);
+    }
+
+    .footer-discovery {
+      border-top: 1px solid var(--border);
+      padding: 16px 0;
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px 16px;
+      font-size: 12.5px;
+      color: var(--ink-muted);
+    }
+
+    .footer-discovery-label {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      letter-spacing: 0.04em;
+      color: var(--ink-muted);
+    }
+
+    .footer-discovery a {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--ink-secondary);
+      text-decoration: none;
+    }
+
+    .footer-discovery a:hover {
+      color: var(--accent);
+      text-decoration: underline;
+    }
+
+    .faq-list {
+      margin: 24px 0 0;
+      padding: 0;
+      border-top: 1px solid var(--border);
+    }
+
+    .faq-item {
+      padding: 18px 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .faq-item dt {
+      margin: 0 0 6px;
+      font-family: var(--font-display);
+      font-size: 16px;
+      font-weight: 600;
+      line-height: 1.35;
+      color: var(--ink);
+    }
+
+    .faq-item dd {
+      margin: 0;
+      font-size: 14.5px;
+      line-height: 1.62;
+      color: var(--ink-secondary);
+      max-width: 62ch;
+    }
+
+    .mobile-drawer-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: var(--scrim);
+      z-index: 40;
+    }
+
+    /* ===================================================================== */
+    /* RESPONSIVE BREAKPOINTS                                                */
+    /* ===================================================================== */
+    @media (max-width: 1140px) {
+      .page-grid {
+        grid-template-columns: 224px minmax(0, 1fr);
+      }
+
+      .right-rail {
+        display: none;
+      }
+    }
+
+    @media (max-width: 920px) {
+      .mobile-topbar {
+        position: sticky;
+        top: 0;
+        z-index: 35;
+        height: 62px;
+        padding: 0 20px;
+        background: var(--surface-topbar);
+        border-bottom: 1px solid var(--border);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+
+      .page-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .left-rail {
+        position: fixed;
+        top: 0;
+        left: 0;
+        bottom: 0;
+        width: 260px;
+        background: var(--surface);
+        z-index: 45;
+        transform: translateX(-100%);
+      }
+
+      .left-rail.open {
+        transform: translateX(0);
+      }
+
+      .mobile-drawer-backdrop.open {
+        display: block;
+      }
+
+      .main-container {
+        padding: 32px 20px 56px;
+      }
+
+      .main-container::before {
+        display: none;
+      }
+
+      .footer-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    @media (max-width: 720px) {
+      .stats-bento,
+      .compare,
+      .bento-2x2,
+      .signup-form-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .stat-card-tall {
+        grid-row: auto;
+      }
+
+      .col:first-child {
+        border-right: none;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .pricing-strip {
+        grid-template-columns: 1fr;
+      }
+
+      .pricing-col + .pricing-col {
+        border-left: none;
+        border-top: 1px solid var(--border);
+      }
+
+      .footer-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html {
+        scroll-behavior: auto;
+      }
+      *, *::before, *::after {
+        transition: none !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <!-- Mobile Sticky Top Header -->
+  <header class="mobile-topbar">
+    <a href="#overview" class="brand">
+      <svg viewBox="0 0 32 32" width="22" height="22" fill="none" aria-hidden="true">
+        <rect x="2" y="14" width="4" height="12" rx="1" fill="currentColor" />
+        <rect x="10" y="4" width="4" height="22" rx="1" fill="currentColor" />
+        <rect x="18" y="10" width="4" height="8" rx="1" fill="var(--accent)" />
+        <rect x="26" y="12" width="4" height="14" rx="1" fill="currentColor" />
+      </svg>
+      <span>prosode</span>
+    </a>
+    <div style="display: flex; align-items: center; gap: 10px;">
+      <a href="/blog" style="font-size: 13.5px; font-weight: 500; color: var(--ink-secondary); text-decoration: none;">Blog</a>
+      <a href="/app" class="btn btn-accent" style="min-height: 34px; padding: 6px 12px; font-size: 13px;">Workspace</a>
+      <button type="button" class="btn btn-ghost" id="mobileNavOpenBtn" aria-label="Open navigation">Menu</button>
+    </div>
+  </header>
+
+  <div id="mobileDrawerBackdrop" class="mobile-drawer-backdrop" aria-hidden="true"></div>
+
+  <div class="page-grid">
+    <!-- Left Sidebar Navigation Rail -->
+    <aside id="leftRail" class="left-rail" aria-label="Site navigation">
+      <div class="rail-top">
+        <div style="display: flex; align-items: center; justify-content: space-between;">
+          <a href="#overview" class="brand">
+            <svg viewBox="0 0 32 32" width="22" height="22" fill="none" aria-hidden="true">
+              <rect x="2" y="14" width="4" height="12" rx="1" fill="currentColor" />
+              <rect x="10" y="4" width="4" height="22" rx="1" fill="currentColor" />
+              <rect x="18" y="10" width="4" height="8" rx="1" fill="var(--accent)" />
+              <rect x="26" y="12" width="4" height="14" rx="1" fill="currentColor" />
+            </svg>
+            <span>prosode</span>
+          </a>
+        </div>
+
+        <nav class="rail-nav" aria-label="Primary sections">
+          <a class="rail-link active" href="#overview">Overview</a>
+          <a class="rail-link" href="#comparison">Voice comparison</a>
+          <div class="rail-sub">
+            <a href="#comparison" data-jump-ctx="x_post">Founder memo</a>
+            <a href="#comparison" data-jump-ctx="article">Technical essay</a>
+            <a href="#comparison" data-jump-ctx="announcement">Product launch</a>
+            <a href="#comparison" data-jump-ctx="cold_email">Direct email</a>
+          </div>
+          <a class="rail-link" href="#how">How it works</a>
+          <a class="rail-link" href="#developers">API &amp; MCP</a>
+          <a class="rail-link" href="#pricing">Pricing</a>
+          <a class="rail-link" href="#start">Early access</a>
+          <a class="rail-link" href="#faq">FAQ</a>
+          <a class="rail-link" href="/blog">Blog</a>
+          <a class="rail-link" href="/app">Console <span class="mono" style="font-size: 12px;">&#8599;</span></a>
+        </nav>
+      </div>
+
+      <div class="rail-footer">
+        <div class="mode-switch" role="group" aria-label="Reading mode">
+          <button class="mode-btn" type="button" id="modeHumanBtn" aria-pressed="true">Human</button>
+          <button class="mode-btn" type="button" id="modeAgentBtn" aria-pressed="false">Agent</button>
+        </div>
+        <span style="font-size: 12px; color: var(--ink-muted);">prosode.dev</span>
+      </div>
+    </aside>
+
+    <!-- Center Editorial Column -->
+    <main class="main-container" id="top">
+      <!-- HUMAN VIEW -->
+      <div id="humanContent">
+        <!-- HERO -->
+        <section id="overview">
+          <h1>Fine-tuned voice models trained on your text.</h1>
+          <p class="hero-lead max-w-prose" data-prose="hero" data-voice-slot="hero_lead">
+            Your coding agent gets the facts right, then flattens them into generic AI cadence. Train a private voice model on your real writing in three minutes, and translate any full draft into your voice over MCP or HTTP.
+          </p>
+
+          <div class="hero-actions">
+            <a href="/app" class="btn btn-accent">Train your first voice free</a>
+            <a href="#start" class="text-link">Join early access &#8594;</a>
+          </div>
+          <p class="hero-note" data-voice-slot="hero_note">First voice and $1 in starter credits free. Private adapters trained on clean base weights.</p>
+
+          <!-- Watercolor Wash Hero Plate -->
+          <div class="hero-plate">
+            <div class="press-panel">
+              <p data-voice-slot="banner_statement">One workspace with distinct fine-tuned voice models for cold outreach, X posts, technical writing, product announcements, and internal updates.</p>
+            </div>
+          </div>
+
+          <!-- Asymmetric 3-Metric Bento Grid -->
+          <div class="stats-bento">
+            <div class="stat-card stat-card-tall">
+              <div>
+                <p class="stat-kicker">Pangram 4.1 detection</p>
+                <div class="stat-big tabular-nums">100%<span class="stat-unit">human</span></div>
+                <p class="stat-caption" data-voice-slot="stat_1">Pangram 4.1 human pass on clean base fine-tunes</p>
+              </div>
+              <div class="cadence-matrix" aria-hidden="true">
+                <div class="cadence-tile"><span style="height:10px"></span><span style="height:18px"></span><span style="height:7px"></span><span style="height:12px"></span></div>
+                <div class="cadence-tile active"><span style="height:12px"></span><span style="height:20px"></span><span class="vir" style="height:8px; margin-bottom:6px;"></span><span style="height:13px"></span></div>
+                <div class="cadence-tile"><span style="height:9px"></span><span style="height:16px"></span><span style="height:11px"></span><span style="height:14px"></span></div>
+                <div class="cadence-tile"><span style="height:14px"></span><span style="height:19px"></span><span style="height:8px"></span><span style="height:10px"></span></div>
+                <div class="cadence-tile active"><span style="height:11px"></span><span style="height:21px"></span><span class="vir" style="height:7px; margin-bottom:7px;"></span><span style="height:12px"></span></div>
+                <div class="cadence-tile"><span style="height:8px"></span><span style="height:15px"></span><span style="height:10px"></span><span style="height:17px"></span></div>
+                <div class="cadence-tile"><span style="height:13px"></span><span style="height:17px"></span><span style="height:9px"></span><span style="height:12px"></span></div>
+                <div class="cadence-tile"><span style="height:10px"></span><span style="height:20px"></span><span style="height:6px"></span><span style="height:14px"></span></div>
+                <div class="cadence-tile active"><span style="height:12px"></span><span style="height:19px"></span><span class="vir" style="height:8px; margin-bottom:5px;"></span><span style="height:11px"></span></div>
+                <div class="cadence-tile"><span style="height:9px"></span><span style="height:15px"></span><span style="height:12px"></span><span style="height:16px"></span></div>
+                <div class="cadence-tile"><span style="height:11px"></span><span style="height:18px"></span><span style="height:9px"></span><span style="height:13px"></span></div>
+                <div class="cadence-tile active"><span style="height:13px"></span><span style="height:21px"></span><span class="vir" style="height:7px; margin-bottom:6px;"></span><span style="height:15px"></span></div>
+              </div>
+            </div>
+
+            <div class="stat-card">
+              <p class="stat-kicker">Training turnaround</p>
+              <div class="stat-med tabular-nums">~3<span class="stat-unit">min</span></div>
+              <p class="stat-caption" data-voice-slot="stat_2">Turn raw writing samples into a private voice model ready to draft</p>
+            </div>
+
+            <div class="stat-card">
+              <p class="stat-kicker">Max context window</p>
+              <div class="stat-med tabular-nums">32k<span class="stat-unit">tokens</span></div>
+              <p class="stat-caption" data-voice-slot="stat_3">Full context window for prior email threads, reference docs, and notes</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- SIDE-BY-SIDE COMPARISON -->
+        <section id="comparison" class="section-band" aria-label="Voice comparison">
+          <h2>Prompted model vs. trained voice</h2>
+
+          <div class="tab-row">
+            <div class="tabs" role="tablist" aria-label="Writing contexts">
+              <button class="tab" role="tab" aria-selected="true" data-ctx="article" type="button">Technical essay</button>
+              <button class="tab" role="tab" aria-selected="false" data-ctx="x_post" type="button">Founder memo</button>
+              <button class="tab" role="tab" aria-selected="false" data-ctx="announcement" type="button">Product launch</button>
+              <button class="tab" role="tab" aria-selected="false" data-ctx="cold_email" type="button">Direct email</button>
+            </div>
+          </div>
+
+          <div class="workbench-frame">
+            <div class="window-bar">
+              <div class="window-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+              <span class="window-title" id="workbenchWindowModel">model: prosode_tech_essay</span>
+            </div>
+            <p class="context-prompt" id="ctxPrompt"></p>
+            <div class="compare">
+              <div class="col">
+                <div class="col-head">
+                  <span class="col-title">Prompted frontier model</span>
+                  <span class="col-meta tabular-nums" id="aiWords"></span>
+                </div>
+                <p class="sample-text" id="aiText"></p>
+                <div class="col-foot">
+                  <span>Generic house cadence</span>
+                  <span class="pill-ai" id="aiDetect"></span>
+                </div>
+              </div>
+
+              <div class="col">
+                <div class="col-head">
+                  <span class="col-title" id="prosodeTitle">Prosode (technical essay voice)</span>
+                  <span class="col-meta tabular-nums" id="proWords"></span>
+                </div>
+                <p class="sample-text" id="proText"></p>
+                <div class="col-foot">
+                  <span id="proModelId"></span>
+                  <span class="pill-human" id="proBadge">Pangram 4.1: 100% human</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- HOW IT WORKS & 2x2 BENTO -->
+        <section id="how" class="section-band">
+          <h2 data-voice-slot="how_heading">Separate writing from voice</h2>
+          <div class="prose-block">
+            <p class="max-w-prose" data-prose="1" data-voice-slot="how_prose_1">The tone needs to match the medium. A 50-word cold email reply reads differently from a 1,500-word technical essay or a short X post. If you force a single system prompt to cover every format, they all start to sound like a generic assistant.</p>
+            <p class="max-w-prose" data-prose="2" data-voice-slot="how_prose_2">Get your coding agent or team to draft the complete factual version first, with all numbers, links, and claims intact, then pass it to the channel-specific Prosode model. When you revise a draft, save the correction once in the cloud and retrain Generation 2 to remove recurring habits going forward.</p>
+          </div>
+
+          <ol class="steps-rail">
+            <li>
+              <span class="step-num tabular-nums">01</span>
+              <div class="step-body">
+                <strong data-voice-slot="step_1_title">Bring 20 to 200 real examples for one channel</strong>
+                <p class="max-w-prose" data-voice-slot="step_1_body">Paste 20 to 200 past emails, posts, or articles, or have your coding agent pull them from your Sent folder or any public blog you want to emulate. Prosode removes quoted email chains, mobile signatures, and stray links automatically before training.</p>
+              </div>
+            </li>
+            <li>
+              <span class="step-num tabular-nums">02</span>
+              <div class="step-body">
+                <strong data-voice-slot="step_2_title">Train a private model in about 3 minutes</strong>
+                <p class="max-w-prose" data-voice-slot="step_2_body">Adapters train from clean pre-RLHF base weights without chat-assistant polish, baking your real sentence length, writing rhythm, and word choice into a private model in about 3 minutes.</p>
+              </div>
+            </li>
+            <li>
+              <span class="step-num tabular-nums">03</span>
+              <div class="step-body">
+                <strong data-voice-slot="step_3_title">Translate complete drafts 1-to-1 over MCP or HTTP</strong>
+                <p class="max-w-prose" data-voice-slot="step_3_body">Send your finished draft and a model slug (for example, prosode_founder_x) over MCP or HTTP. Prosode translates it directly into your voice while keeping every fact, number, and URL intact, and saves your edits to the cloud for Generation 2 retraining.</p>
+              </div>
+            </li>
+          </ol>
+
+          <div class="bento-2x2">
+            <div class="bento-card">
+              <div>
+                <h3 data-voice-slot="bento_1_title">Automatic text cleanup</h3>
+                <p data-voice-slot="bento_1_body">Strip quoted email chains, mobile signatures, and bare promotional links so the model trains only on sentences you actually wrote.</p>
+              </div>
+              <a href="/app" class="bento-arrow">Train a voice &#8599;</a>
+            </div>
+            <div class="bento-card bento-card-tinted">
+              <div>
+                <h3 data-voice-slot="bento_2_title">Separate channel models</h3>
+                <p data-voice-slot="bento_2_body">Use separate private adapters for inbox replies, social posts, technical writing, and launch notes in the same workspace.</p>
+              </div>
+              <a href="#comparison" class="bento-arrow">See examples &#8599;</a>
+            </div>
+            <div class="bento-card bento-card-tinted">
+              <div>
+                <h3 data-voice-slot="bento_3_title">HTTP API and MCP</h3>
+                <p data-voice-slot="bento_3_body">Connect Claude Code, Cursor, Codex, or Antigravity over Streamable HTTP MCP, or call our OpenAI-compatible HTTP API from Clay, n8n, or your own backend.</p>
+              </div>
+              <a href="#developers" class="bento-arrow">Inspect API &#8599;</a>
+            </div>
+            <div class="bento-card">
+              <div>
+                <h3 data-voice-slot="bento_4_title">Cloud edits &amp; free Gen-2 polish</h3>
+                <p data-voice-slot="bento_4_body">Save human or agent edits back to the cloud, update voice instructions or add extra samples, and run 1 free Gen-2 polish retrain included per voice with zero downtime (Gen 3+ is $10 flat).</p>
+              </div>
+              <a href="#pricing" class="bento-arrow">View rates &#8599;</a>
+            </div>
+          </div>
+        </section>
+
+        <!-- DARK OBSIDIAN DEVELOPER / API / MCP SECTION -->
+        <section id="developers" class="section-band">
+          <h2 data-voice-slot="dev_section_title">MCP-first for coding agents, with direct HTTP API</h2>
+          <div class="prose-block">
+            <p class="max-w-prose" data-prose="dev" data-voice-slot="dev_section_lead">Connect Claude Code, Codex CLI, Cursor, or Antigravity to Prosode over Streamable HTTP MCP with browser OAuth 2.1 and zero API keys in chat prompts. Your agent gathers writing samples, trains your first voice free, translates completed drafts one-to-one while keeping every fact and link intact, and stores edits in the cloud for your 1 free Gen-2 polish retrain. Or call our OpenAI-compatible HTTP API directly across a 32k token context window.</p>
+          </div>
+
+          <div class="dev-pill-row">
+            <button type="button" class="onboard-pill" id="landingOnboardPill">
+              <span>Onboard your agent to Prosode</span>
+              <span class="onboard-pill-sep" aria-hidden="true"></span>
+              <span class="onboard-pill-icons" aria-hidden="true">
+                <svg class="agent-icon icon-claude" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1.8l1.25 6.85 4.82-5.05-3.25 6.18 6.88-1.18-5.95 3.65 6.45 2.65-6.96-.15 3.92 5.78-5.32-4.53.16 6.96-2.46-6.52-4.64 5.22 2.94-6.33-6.84 1.54 5.75-3.95-6.56-2.32 6.95-.22-4.2-5.58 5.54 4.26L12 1.8z" /></svg>
+                <svg class="agent-icon icon-codex" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.2a4.4 4.4 0 0 1 4.1 2.8l3.1 1.8a4.4 4.4 0 0 1 1.6 6l-1.5 2.6a4.4 4.4 0 0 1-5.8 1.9L12 20.8a4.4 4.4 0 0 1-4.1-2.8l-3.1-1.8a4.4 4.4 0 0 1-1.6-6l1.5-2.6a4.4 4.4 0 0 1 5.8-1.9L12 3.2z" /><path d="M12 8.2v7.6M8.7 10.1l6.6 3.8M15.3 10.1l-6.6 3.8" /></svg>
+                <svg class="agent-icon icon-cursor" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2.2L20.5 7.1v9.8L12 21.8 3.5 16.9V7.1L12 2.2z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" /><path d="M12 2.2L20.5 7.1 12 12 3.5 7.1 12 2.2z" fill="currentColor" fill-opacity="0.16" /><path d="M12 12v9.8M20.5 7.1L12 12 3.5 7.1" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /><path d="M12 12l8.5-4.9v9.8L12 21.8V12z" fill="currentColor" fill-opacity="0.34" /></svg>
+                <svg class="agent-icon icon-mcp" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.2l2.35 6.45L20.8 11l-6.45 2.35L12 19.8l-2.35-6.45L3.2 11l6.45-2.35L12 2.2z" /><circle cx="18.6" cy="5.4" r="1.6" /></svg>
+              </span>
+            </button>
+            <span class="mono" style="font-size: 12px; color: var(--ink-muted);">Browser OAuth 2.1 · Zero API keys in prompts</span>
+          </div>
+
+          <div class="obsidian-showcase" id="devShowcase">
+            <div class="obsidian-head">
+              <div class="obsidian-tabs" role="tablist" aria-label="Integration examples">
+                <button class="obsidian-tab" type="button" role="tab" aria-selected="true" data-dev-tab="claude">
+                  <svg class="agent-icon icon-claude" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1.8l1.25 6.85 4.82-5.05-3.25 6.18 6.88-1.18-5.95 3.65 6.45 2.65-6.96-.15 3.92 5.78-5.32-4.53.16 6.96-2.46-6.52-4.64 5.22 2.94-6.33-6.84 1.54 5.75-3.95-6.56-2.32 6.95-.22-4.2-5.58 5.54 4.26L12 1.8z" /></svg>
+                  <span>Claude Code</span>
+                </button>
+                <button class="obsidian-tab" type="button" role="tab" aria-selected="false" data-dev-tab="codex">
+                  <svg class="agent-icon icon-codex" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.2a4.4 4.4 0 0 1 4.1 2.8l3.1 1.8a4.4 4.4 0 0 1 1.6 6l-1.5 2.6a4.4 4.4 0 0 1-5.8 1.9L12 20.8a4.4 4.4 0 0 1-4.1-2.8l-3.1-1.8a4.4 4.4 0 0 1-1.6-6l1.5-2.6a4.4 4.4 0 0 1 5.8-1.9L12 3.2z" /><path d="M12 8.2v7.6M8.7 10.1l6.6 3.8M15.3 10.1l-6.6 3.8" /></svg>
+                  <span>Codex CLI</span>
+                </button>
+                <button class="obsidian-tab" type="button" role="tab" aria-selected="false" data-dev-tab="cursor">
+                  <svg class="agent-icon icon-cursor" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2.2L20.5 7.1v9.8L12 21.8 3.5 16.9V7.1L12 2.2z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" /><path d="M12 2.2L20.5 7.1 12 12 3.5 7.1 12 2.2z" fill="currentColor" fill-opacity="0.16" /><path d="M12 12v9.8M20.5 7.1L12 12 3.5 7.1" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /><path d="M12 12l8.5-4.9v9.8L12 21.8V12z" fill="currentColor" fill-opacity="0.34" /></svg>
+                  <span>Cursor</span>
+                </button>
+                <button class="obsidian-tab" type="button" role="tab" aria-selected="false" data-dev-tab="mcp">
+                  <svg class="agent-icon icon-mcp" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.2l2.35 6.45L20.8 11l-6.45 2.35L12 19.8l-2.35-6.45L3.2 11l6.45-2.35L12 2.2z" /><circle cx="18.6" cy="5.4" r="1.6" /></svg>
+                  <span>Antigravity / MCP</span>
+                </button>
+                <button class="obsidian-tab" type="button" role="tab" aria-selected="false" data-dev-tab="prompt">Agent prompt</button>
+                <button class="obsidian-tab" type="button" role="tab" aria-selected="false" data-dev-tab="curl">curl (/v1/draft)</button>
+                <button class="obsidian-tab" type="button" role="tab" aria-selected="false" data-dev-tab="openai">OpenAI SDK</button>
+              </div>
+              <button class="obsidian-copy" type="button" id="copyDevCodeBtn">Copy</button>
+            </div>
+            <p class="obsidian-helper" id="devTabHelper"></p>
+            <pre class="obsidian-pre" id="devCodeBlock" style="white-space: pre-wrap;"></pre>
+          </div>
+        </section>
+
+        <!-- PRICING & WATERCOLOR MOTIF WAITLIST CTA -->
+        <section id="pricing" class="section-band">
+          <h2>Simple pricing</h2>
+          <div class="prose-block">
+            <p class="max-w-prose" data-prose="3" data-voice-slot="pricing_lead">Your first custom voice fine-tune is free with $1 in starter drafting credits, and 1 free Gen-2 polish retrain is included per voice. Every additional voice or Gen 3+ retrain costs $10 flat and finishes in about 3 minutes. Metered translation is $0.40 per million input tokens and $1.50 per million output tokens across a 32k context window.</p>
+          </div>
+
+          <div class="pricing-strip">
+            <div class="pricing-col">
+              <span class="pricing-tier">First custom voice</span>
+              <span class="pricing-figure tabular-nums">Free</span>
+              <span class="pricing-sub">Automated text cleanup, your first trained voice model, 1 free Gen-2 polish retrain, and $1 in starter drafting credits.</span>
+            </div>
+            <div class="pricing-col">
+              <span class="pricing-tier">Additional voices &amp; Gen 3+</span>
+              <span class="pricing-figure tabular-nums">$10</span>
+              <span class="pricing-sub">1 free Gen-2 polish retrain included per voice. Flat $10 per new channel voice or Gen 3+ retrain (~3 min).</span>
+            </div>
+            <div class="pricing-col">
+              <span class="pricing-tier">Metered drafting</span>
+              <span class="pricing-figure tabular-nums">$0.40 / $1.50</span>
+              <span class="pricing-sub">Per 1M input and output tokens across a 32k context window.</span>
+            </div>
+          </div>
+
+          <div class="pricing-foot-row">
+            <p data-voice-slot="pricing_weights_note">Need to export trained weights to host on your own hardware or cloud? <a href="mailto:hello@prosode.dev?subject=Prosode%20weight%20export" style="color: var(--accent); text-decoration: none; font-weight: 500;">Talk to us.</a></p>
+            <a href="/app" class="text-link">Open workspace &#8594;</a>
+          </div>
+
+          <div class="signup-form" id="start">
+            <h3>Get early access</h3>
+            <form id="waitlistForm">
+              <div class="signup-form-grid">
+                <div class="field">
+                  <label for="emailInput">Work email</label>
+                  <input id="emailInput" name="email" type="email" required placeholder="you@company.com" autocomplete="email" />
+                </div>
+                <div class="field">
+                  <label for="contextSelect">First voice you want to train</label>
+                  <select id="contextSelect" name="context">
+                    <option value="cold_email">Cold email replies</option>
+                    <option value="x_post">X / social posts</option>
+                    <option value="article">Articles and newsletters</option>
+                    <option value="announcement">Product announcements</option>
+                  </select>
+                </div>
+                <button class="btn" type="submit">Get early access</button>
+              </div>
+              <p class="form-msg" id="formMsg" role="status" aria-live="polite"></p>
+            </form>
+          </div>
+
+          <div class="motif-cta-plate">
+            <div class="motif-copy-card">
+              <div>
+                <h2 data-voice-slot="closing_title">Train your first voice free</h2>
+                <p data-voice-slot="closing_body">Upload 20 to 200 real emails, posts, or essays and test your own private voice model in about 3 minutes. Start with your first voice and $1 in free credits.</p>
+              </div>
+              <div style="display: flex; flex-wrap: wrap; gap: 10px;">
+                <a href="/app" class="btn btn-accent">Open workspace &#8599;</a>
+                <a href="#developers" class="btn btn-ghost">API &amp; MCP</a>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- FAQ -->
+        <section id="faq" class="section-band" aria-label="Frequently asked questions">
+          <h2>Frequently asked questions</h2>
+          <dl class="faq-list">
+            <div class="faq-item">
+              <dt>Why does Prosode train on pure pre-RLHF base weights instead of an instruct model?</dt>
+              <dd>Chat-tuned models carry strong RLHF habits like symmetrical lists, hedge phrases, and generic transitions that persist even after fine-tuning. Prosode trains private LoRA adapters on pure pre-RLHF Qwen3.5-9B-Base weights so your 20 to 200 real writing samples define the cadence directly.</dd>
+            </div>
+            <div class="faq-item">
+              <dt>How many writing samples do I need, and how long does training take?</dt>
+              <dd>Provide 20 to 200 real emails, posts, or articles written for one channel. Prosode removes quoted reply chains, mobile signatures, and stray boilerplate automatically, then finishes training your private LoRA voice adapter in about 3 minutes.</dd>
+            </div>
+            <div class="faq-item">
+              <dt>How do I connect my voice model to Claude Code, Cursor, or Codex CLI?</dt>
+              <dd>Add the Streamable HTTP MCP endpoint at https://prosode.dev/v1/mcp in Claude Code, Cursor, Codex CLI, or Antigravity. Authentication runs through Browser OAuth 2.1 (PKCE) with zero API keys stored in prompts or config files, and you can also draft in the browser workspace at https://prosode.dev/app or via the OpenAI-compatible HTTP API.</dd>
+            </div>
+            <div class="faq-item">
+              <dt>How does Prosode pricing work?</dt>
+              <dd>Your first custom voice is free and includes $1 in starter drafting credits plus 1 free Gen-2 polish retrain. Each additional channel voice (with its own 1 free Gen-2 polish retrain) or Gen 3+ retrain costs $10 flat. Metered drafting is billed at $0.40 per 1M input tokens and $1.50 per 1M output tokens across a 32k context window.</dd>
+            </div>
+            <div class="faq-item">
+              <dt>What is a Gen-2 polish retrain, and is my writing data kept private?</dt>
+              <dd>Every voice includes 1 free Gen-2 polish retrain: save human or agent edits back to the cloud as you review drafts, then retrain once to remove recurring phrasing habits with zero downtime. All training samples and LoRA weights remain isolated to your private account and are never pooled across customers.</dd>
+            </div>
+          </dl>
+        </section>
+      </div>
+
+      <!-- AGENT MARKDOWN VIEW -->
+      <div id="agentContent" class="hidden">
+        <div class="agent-panel">
+          <div class="agent-panel-head">
+            <span class="mono" style="font-size: 13px; color: var(--ink-muted);">prosode.md</span>
+            <button type="button" class="btn btn-ghost" id="copyAgentMarkdownBtn">Copy Markdown</button>
+          </div>
+          <pre class="agent-md" id="agentMarkdownBlock"></pre>
+        </div>
+      </div>
+    </main>
+
+    <!-- Right Index Rail -->
+    <aside class="right-rail" aria-label="Section index">
+      <ul class="index-list">
+        <li><a href="#overview" class="active">Overview</a></li>
+        <li><a href="#comparison">Comparison</a></li>
+        <li><a href="#how">How it works</a></li>
+        <li><a href="#developers">API &amp; MCP</a></li>
+        <li><a href="#pricing">Pricing</a></li>
+        <li><a href="#start">Early access</a></li>
+        <li><a href="#faq">FAQ</a></li>
+      </ul>
+      <a href="/app" class="index-cta">Open console &#8599;</a>
+      <a href="/blog" class="index-cta">Read blog &#8599;</a>
+    </aside>
+  </div>
+
+  <!-- Full-Bleed Footer -->
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <div class="footer-grid">
+        <div>
+          <a href="#overview" class="brand">
+            <svg viewBox="0 0 32 32" width="22" height="22" fill="none" aria-hidden="true">
+              <rect x="2" y="14" width="4" height="12" rx="1" fill="currentColor" />
+              <rect x="10" y="4" width="4" height="22" rx="1" fill="currentColor" />
+              <rect x="18" y="10" width="4" height="8" rx="1" fill="var(--accent)" />
+              <rect x="26" y="12" width="4" height="14" rx="1" fill="currentColor" />
+            </svg>
+            <span>prosode</span>
+          </a>
+          <p class="footer-tagline" data-voice-slot="footer_tagline">Fine-tuned voice models trained on your text.</p>
+        </div>
+
+        <div>
+          <p class="footer-col-title">PLATFORM</p>
+          <ul class="footer-links">
+            <li><a href="#comparison">Voice comparison</a></li>
+            <li><a href="#how">How it works</a></li>
+            <li><a href="#pricing">Pricing</a></li>
+            <li><a href="#faq">FAQ</a></li>
+            <li><a href="/blog">Blog</a></li>
+            <li><a href="#start">Early access</a></li>
+          </ul>
+        </div>
+
+        <div>
+          <p class="footer-col-title">DEVELOPERS</p>
+          <ul class="footer-links">
+            <li><a href="#developers">REST API (/v1/draft)</a></li>
+            <li><a href="#developers">OpenAI compatibility</a></li>
+            <li><a href="#developers">MCP server (/v1/mcp)</a></li>
+            <li><a href="/app">Playground</a></li>
+          </ul>
+        </div>
+
+        <div>
+          <p class="footer-col-title">WORKSPACE</p>
+          <ul class="footer-links">
+            <li><a href="/app">Sign in</a></li>
+            <li><a href="/app">Train a voice</a></li>
+            <li><a href="/app">API keys</a></li>
+            <li><a href="/app">Billing</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="footer-discovery" aria-label="Agent and crawler discovery">
+        <span class="footer-discovery-label">AGENT DISCOVERY</span>
+        <a href="/llms.txt">llms.txt</a>
+        <a href="/llms-full.txt">llms-full.txt</a>
+        <a href="/SKILL.md">SKILL.md</a>
+        <a href="/.well-known/mcp/server-card.json">MCP Server Card</a>
+        <a href="/.well-known/agent-card.json">Agent Card</a>
+        <a href="/blog/rss.xml">RSS</a>
+      </div>
+
+      <div class="footer-bottom">
+        <span>prosode.dev · <a href="/privacy" style="text-decoration: none;">Privacy</a> · <a href="/terms" style="text-decoration: none;">Terms</a> · <a href="mailto:hello@prosode.dev" style="text-decoration: none;">hello@prosode.dev</a></span>
+        <span>First voice free + $1 credits. 1 free Gen-2 retrain per voice. $10 each extra voice.</span>
+        <a href="#top" style="text-decoration: none;">Back to top &#8593;</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    const EXAMPLES = {
+      article: {
+        prompt: "Input draft: Essay on why features slow down as growing teams split ownership across layers, spending hours negotiating API contracts instead of fixing two lines of code in twenty minutes.",
+        aiText: "Many growing software companies wonder why features that once took an afternoon suddenly require three sprints and four design reviews. The conventional explanation blames legacy code, yet the deeper culprit is usually how teams divide responsibility as headcount scales.\n\nWhen nobody owns a feature from the database query to the user interface, engineers spend more time negotiating API contracts than simplifying the underlying model. Small teams avoid this trap almost by accident because one person can hold the entire system in their head, spot a two-line fix in twenty minutes, and ship it before a committee finishes scheduling a kickoff meeting.",
+        aiDetect: "Source AI draft",
+        prosodeTitle: "Prosode (technical essay voice)",
+        proModelId: "model: prosode_tech_essay",
+        proBadge: "Pangram 4.1: 100% human",
+        proText: "But the real source of trouble is not the legacy code but the way organizations evolve. At first everything works fine. All the developers are juniors and just eager to learn. Then the team grows and the lead developers start to specialize, each taking responsibility for a different part of the program. Now they have to spend some of their time negotiating API changes. This cost becomes greater as the program grows.\n\nThere's a natural tendency for small startups to avoid this. When you know that you're going to be the only one working on something, it's easier to resist the forces of bureaucracy. And when you're the only one who can fix something that breaks, you do fix it. You can't fix two lines of code in twenty minutes if you're going to ship before the committee schedules a meeting to consider whether it should be fixed. But as the company grows, there comes a point where there's no single person responsible for anything, and therefore more meetings. People spend an increasing fraction of their time writing contracts about what they're going to do, rather than doing it, and the code gets harder to simplify."
+      },
+      x_post: {
+        prompt: "Input draft: Founder memo on why a four-person product team shipping directly to customers outpaces a thirty-person department bogged down by weekly status meetings, quarterly decks, and cross-functional sign-offs.",
+        aiText: "Adding more engineers rarely accelerates a software roadmap the way leadership expects. A four-person team shipping directly to customers often outpaces a thirty-person department bogged down by weekly status meetings, quarterly alignment decks, and cross-functional sign-offs.\n\nThe underlying tradeoff is straightforward: every extra layer of coordination slows down decision-making and dilutes ownership. Keeping teams small forces sharper priorities, cuts release cycles from six weeks down to three days, and ensures the people building the product hear customer feedback firsthand.",
+        aiDetect: "Source AI draft",
+        prosodeTitle: "Prosode (founder memo voice)",
+        proModelId: "model: prosode_founder_memo",
+        proBadge: "100% facts kept · Trained voice",
+        proText: "A four-person product team can move faster, and be more effective, than a thirty-person department full of people who have to work in sync to get anything done.\n\nImagine having to huddle up once a week to get status, once a quarter to line up alignment with a deck, or needing to get multiple functionaries to sign off on something before it can move forward. That's a lot of coordination, and it's a lot of time before something gets done. And the more that has to go right for something to happen, the less that can happen.\n\nEvery extra layer of coordination is a dilution of ownership and a reduction in power. Great product teams know this, and they take it to the extreme by cutting their release cycles down to just three days, and getting rid of all the unnecessary ceremony. Customers get heard, and their feedback is felt, directly by the people building the software.\n\nLeaders often assume that more experienced engineers can do significantly more than one or two engineers working in isolation. This is almost certainly wrong. In the short term, you may have a point, but in the long term, you're mistaken."
+      },
+      announcement: {
+        prompt: "Input draft: Launch note for KestrelDB, a Rust database running OLTP transactions and sub-10ms analytical queries on the same table while removing nightly ETL pipelines and cutting infrastructure maintenance in half.",
+        aiText: "Engineering teams should not have to maintain separate transactional and analytical databases just to power live customer dashboards. Today we are launching KestrelDB, a Rust database that runs OLTP transactions and sub-10ms analytical queries on the exact same table.\n\nBy eliminating nightly ETL pipelines and warehouse sync delays, teams can ship live metrics directly from production data while cutting infrastructure maintenance in half.",
+        aiDetect: "Source AI draft",
+        prosodeTitle: "Prosode (product launch voice)",
+        proModelId: "model: prosode_product_launch",
+        proBadge: "100% facts kept · Trained voice",
+        proText: "We're launching KestrelDB, our Rust database for realtime analytics. It lets you run OLTP and sub-10ms analytical queries on the same table that powers your application. Teams using KestrelDB have cut infrastructure maintenance by half, while gaining access to live customer dashboards and insights.\n\nKestrelDB removes the friction and cost of maintaining data pipelines and syncing a warehouse, so teams can build live metrics and insights directly against production data.\n\nYou can use KestrelDB to replace or extend your existing transactional database, which allows you to run both OLTP and analytical workloads on the same table, eliminating delays in data synchronization, and pipeline maintenance."
+      },
+      cold_email: {
+        prompt: "Input draft: Direct reply to an agency founder running 14 client inboxes asking if they need one mega-prompt. Facts preserved: separate model per client, 30 past replies per voice, ~3 minutes training, $10 per extra voice, Clay or n8n calls model ID, first voice free.",
+        aiText: "Hi Marcus,\n\nGreat question. Rather than cramming all 14 clients into a single mega-prompt, you can give each client their own dedicated voice model so styles never bleed into each other.\n\nOnboarding is quick: upload around 30 past replies from a founder, and their model trains in roughly 3 minutes for $10 per extra voice. From there, Clay or n8n simply calls the right model ID for each inbox. Your first voice is free if you would like to test it on one client account this week.",
+        aiDetect: "Source AI draft",
+        prosodeTitle: "Prosode (direct note voice)",
+        proModelId: "model: prosode_direct_email",
+        proBadge: "100% facts kept · Trained voice",
+        proText: "You'll need to give me about 30 of your past reply examples for every voice you want. This takes about an hour. Then I train a new model, which takes about three minutes.\n\n$10 for each additional voice.\n\nThen Clay or n8n will call it by its ID.\n\n(This is why I charge more for a dedicated voice model, because I need to do this for every one of your clients, at least 14. But the voices are separate, so your different conversation styles will never bleed into each other.)\n\nThis week I'm giving everyone's first voice free, since we're launching this thing. So if you have time, go give that some love, and help me improve it."
+      }
+    };
+
+    const DEV_SNIPPETS = {
+      claude: "claude mcp add --transport http prosode https://prosode.dev/v1/mcp",
+      codex: "codex mcp add prosode --url https://prosode.dev/v1/mcp",
+      cursor: JSON.stringify(
+        {
+          mcpServers: {
+            prosode: {
+              url: "https://prosode.dev/v1/mcp",
+            },
+          },
+        },
+        null,
+        2
+      ),
+      mcp: JSON.stringify(
+        {
+          mcpServers: {
+            prosode: {
+              type: "http",
+              url: "https://prosode.dev/v1/mcp",
+            },
+          },
+        },
+        null,
+        2
+      ),
+      prompt: [
+        "Connect Prosode MCP to my workspace so you can train and write in my real voice (or clone an editorial style I admire for my business).",
+        "",
+        "1. Add the Streamable HTTP MCP server at https://prosode.dev/v1/mcp (no API key needed; browser OAuth 2.1 handles login automatically) and read https://prosode.dev/SKILL.md.",
+        "2. Call get_account_status, list_voices, and read prosode://collection-playbook.",
+        "3. Offer two ways to collect 20-200 samples without manual copy-paste: (A) gather my own sent emails, LinkedIn messages, X posts, or local files, OR (B) let me paste a public blog or newsletter whose writing style I admire to clone for my own business.",
+        "4. Run preview_cleanroom, train my first voice free with train_voice (~3 min), write complete factual drafts yourself, and pass them as source_text to draft_in_voice so Prosode translates them 1-to-1 into my voice. Whenever I edit an output, call save_voice_edit so we can run the 1 free Gen-2 polish retrain included per voice.",
+      ].join("\n"),
+      curl:
+        'curl https://prosode.dev/v1/draft \\\n' +
+        '  -H "Authorization: Bearer $PROSODE_API_KEY" \\\n' +
+        '  -H "Content-Type: application/json" \\\n' +
+        '  -d \'{\n' +
+        '    "model": "prosode_founder_memo",\n' +
+        '    "source_text": "Last quarter we moved eight production workloads off rented cloud instances onto twelve owned servers, cutting annual hosting spend from $1.4M to $410k in nine weeks with zero downtime."\n' +
+        "  }'",
+      openai:
+        'import OpenAI from "openai";\n\n' +
+        'const client = new OpenAI({\n' +
+        '  baseURL: "https://prosode.dev/v1",\n' +
+        '  apiKey: process.env.PROSODE_API_KEY,\n' +
+        "});\n\n" +
+        "const res = await client.chat.completions.create({\n" +
+        '  model: "prosode_founder_memo",\n' +
+        '  messages: [{ role: "user", content: "Last quarter we moved eight production workloads off rented cloud instances onto twelve owned servers, cutting annual hosting spend from $1.4M to $410k in nine weeks." }],\n' +
+        "});",
+    };
+
+    const DEV_HELPERS = {
+      claude: "No API key needed. When Claude Code connects, your browser opens Prosode to approve access once via OAuth 2.1.",
+      codex: "Codex triggers Prosode's browser OAuth flow automatically on first connection.",
+      cursor: "Paste into .cursor/mcp.json. Cursor opens your browser to authorize Prosode over OAuth 2.1 with zero secrets on disk.",
+      mcp: "Add to your MCP config. Antigravity and Streamable HTTP clients authorize via browser OAuth 2.1 with zero secrets.",
+      prompt: "Zero-secret prompt for any coding agent chat. Browser OAuth 2.1 handles login automatically on first connection.",
+      curl: "Direct HTTP API for scripts, Clay, n8n, or backend services using an API key from /app.",
+      openai: "Drop-in OpenAI SDK client pointing at https://prosode.dev/v1 using an API key from /app.",
+    };
+
+    let activeCtx = "article";
+    let activeDevTab = "claude";
+
+    function wordCount(str) {
+      return str.trim().split(/\s+/).filter(Boolean).length;
+    }
+
+    function render(ctx) {
+      activeCtx = ctx;
+      const item = EXAMPLES[ctx];
+      document.querySelectorAll(".tab").forEach((btn) => {
+        btn.setAttribute("aria-selected", btn.dataset.ctx === ctx ? "true" : "false");
+      });
+      document.getElementById("workbenchWindowModel").textContent = item.proModelId;
+      document.getElementById("ctxPrompt").innerHTML =
+        "<strong>" + item.prompt.split(".")[0] + ".</strong>" + item.prompt.slice(item.prompt.indexOf(".") + 1);
+      document.getElementById("aiWords").textContent = wordCount(item.aiText) + " words";
+      document.getElementById("aiText").textContent = item.aiText;
+      document.getElementById("aiDetect").textContent = item.aiDetect;
+      document.getElementById("prosodeTitle").textContent = item.prosodeTitle;
+      document.getElementById("proWords").textContent = wordCount(item.proText) + " words";
+      document.getElementById("proText").textContent = item.proText;
+      document.getElementById("proModelId").textContent = item.proModelId;
+      const badgeEl = document.getElementById("proBadge");
+      if (badgeEl && item.proBadge) badgeEl.textContent = item.proBadge;
+    }
+
+    function renderDevSnippet(tab) {
+      const key = DEV_SNIPPETS[tab] ? tab : "claude";
+      activeDevTab = key;
+      document.querySelectorAll(".obsidian-tab[data-dev-tab]").forEach((btn) => {
+        btn.setAttribute("aria-selected", btn.dataset.devTab === key ? "true" : "false");
+      });
+      const helperEl = document.getElementById("devTabHelper");
+      if (helperEl) helperEl.textContent = DEV_HELPERS[key] || "";
+      document.getElementById("devCodeBlock").textContent = DEV_SNIPPETS[key];
+    }
+
+    function renderAgentMarkdown() {
+      const md = [
+        "# Prosode (prosode.dev)",
+        "",
+        "Fine-tuned voice models trained on your text. MCP-first for coding agents with zero-key browser OAuth 2.1, plus an OpenAI-compatible HTTP API.",
+        "",
+        "## Discovery & Endpoints",
+        "- Console & API keys: https://prosode.dev/app",
+        "- Blog & technical guides: https://prosode.dev/blog (RSS: https://prosode.dev/blog/rss.xml)",
+        "- Streamable HTTP MCP (OAuth 2.1): https://prosode.dev/v1/mcp",
+        "- Server Card: https://prosode.dev/.well-known/mcp/server-card.json",
+        "- A2A Agent Card: https://prosode.dev/.well-known/agent-card.json",
+        "- Agent Skill: https://prosode.dev/SKILL.md",
+        "- LLMs Index: https://prosode.dev/llms.txt (Full: https://prosode.dev/llms-full.txt)",
+        "- Draft API: POST https://prosode.dev/v1/draft",
+        "- OpenAI Chat Completions: POST https://prosode.dev/v1/chat/completions",
+        "- MCP Tools: get_account_status, list_voices, preview_cleanroom, train_voice, get_voice_status, draft_in_voice, save_voice_edit, list_voice_edits, retrain_voice, delete_voice",
+        "",
+        "## Quick CLI Install (Browser OAuth 2.1, Zero API Keys)",
+        "```bash",
+        "# Claude Code",
+        DEV_SNIPPETS.claude,
+        "",
+        "# Codex CLI",
+        DEV_SNIPPETS.codex,
+        "```",
+        "",
+        "## Streamable HTTP MCP Config (OAuth 2.1)",
+        "```json",
+        DEV_SNIPPETS.mcp,
+        "```",
+        "",
+        "## Pricing",
+        "- First custom voice: Free + $1 starter credits",
+        "- Gen-2 polish retrain: 1 free per voice",
+        "- Each additional voice or Gen 3+ retrain: $10 flat (~3 min training)",
+        "- Input tokens: $0.40 / 1M",
+        "- Output tokens: $1.50 / 1M",
+        "- Max context window: 32k tokens",
+      ].join("\n");
+      document.getElementById("agentMarkdownBlock").textContent = md;
+    }
+
+    function setReadingMode(mode) {
+      const isAgent = mode === "agent";
+      document.getElementById("modeHumanBtn").setAttribute("aria-pressed", isAgent ? "false" : "true");
+      document.getElementById("modeAgentBtn").setAttribute("aria-pressed", isAgent ? "true" : "false");
+      document.getElementById("humanContent").classList.toggle("hidden", isAgent);
+      document.getElementById("agentContent").classList.toggle("hidden", !isAgent);
+    }
+
+    document.querySelectorAll(".tab").forEach((btn) => {
+      btn.addEventListener("click", () => render(btn.dataset.ctx));
+    });
+
+    document.querySelectorAll("[data-jump-ctx]").forEach((link) => {
+      link.addEventListener("click", () => {
+        setReadingMode("human");
+        render(link.dataset.jumpCtx);
+      });
+    });
+
+    document.querySelectorAll(".obsidian-tab[data-dev-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => renderDevSnippet(btn.dataset.devTab));
+    });
+
+    const landingOnboardPill = document.getElementById("landingOnboardPill");
+    if (landingOnboardPill) {
+      landingOnboardPill.addEventListener("click", () => {
+        const oauthOrder = ["claude", "codex", "cursor", "mcp", "prompt"];
+        const nextTab = oauthOrder.includes(activeDevTab)
+          ? activeDevTab
+          : "claude";
+        renderDevSnippet(nextTab);
+        const showcase = document.getElementById("devShowcase");
+        if (showcase) showcase.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        const activeBtn = document.querySelector('.obsidian-tab[data-dev-tab="' + nextTab + '"]');
+        if (activeBtn) activeBtn.focus();
+      });
+    }
+
+    document.getElementById("copyDevCodeBtn").addEventListener("click", (e) => {
+      const btn = e.currentTarget;
+      navigator.clipboard.writeText(DEV_SNIPPETS[activeDevTab] || "").then(() => {
+        const prev = btn.textContent;
+        btn.textContent = "Copied";
+        setTimeout(() => { btn.textContent = prev; }, 1400);
+      });
+    });
+
+    document.getElementById("modeHumanBtn").addEventListener("click", () => setReadingMode("human"));
+    document.getElementById("modeAgentBtn").addEventListener("click", () => setReadingMode("agent"));
+
+    document.getElementById("copyAgentMarkdownBtn").addEventListener("click", (e) => {
+      const btn = e.currentTarget;
+      navigator.clipboard.writeText(document.getElementById("agentMarkdownBlock").textContent || "").then(() => {
+        const prev = btn.textContent;
+        btn.textContent = "Copied";
+        setTimeout(() => { btn.textContent = prev; }, 1400);
+      });
+    });
+
+    // Mobile drawer controls
+    const leftRail = document.getElementById("leftRail");
+    const backdrop = document.getElementById("mobileDrawerBackdrop");
+    function closeDrawer() {
+      leftRail.classList.remove("open");
+      backdrop.classList.remove("open");
+    }
+    document.getElementById("mobileNavOpenBtn").addEventListener("click", () => {
+      leftRail.classList.add("open");
+      backdrop.classList.add("open");
+    });
+    backdrop.addEventListener("click", closeDrawer);
+    leftRail.querySelectorAll("a").forEach((a) => a.addEventListener("click", closeDrawer));
+
+    // Waitlist form
+    document.getElementById("waitlistForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const form = e.target;
+      const btn = form.querySelector("button[type='submit']");
+      const msgEl = document.getElementById("formMsg");
+      const email = document.getElementById("emailInput").value.trim();
+      const sel = document.getElementById("contextSelect");
+      const context = sel.value;
+      const label = sel.options[sel.selectedIndex].text.toLowerCase();
+
+      btn.disabled = true;
+      btn.textContent = "Submitting...";
+      msgEl.textContent = "";
+
+      try {
+        const res = await fetch("/api/waitlist", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, context })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || "Could not submit right now. Please try again.");
+        }
+        msgEl.textContent = "Got it. We'll reach out to " + email + " to set up your first " + label + " model.";
+        form.reset();
+      } catch (err) {
+        msgEl.textContent = err.message || "Could not submit right now. Please try again.";
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Get early access";
+      }
+    });
+
+    render("article");
+    renderDevSnippet("claude");
+    renderAgentMarkdown();
+
+    // Sync right-rail active state on scroll
+    const indexLinks = Array.from(document.querySelectorAll(".index-list a"));
+    const trackedSections = indexLinks
+      .map((a) => document.querySelector(a.getAttribute("href")))
+      .filter(Boolean);
+    if ("IntersectionObserver" in window && trackedSections.length) {
+      const obs = new IntersectionObserver(
+        (entries) => {
+          entries.forEach((entry) => {
+            if (entry.isIntersecting) {
+              const id = "#" + entry.target.id;
+              indexLinks.forEach((a) => a.classList.toggle("active", a.getAttribute("href") === id));
+            }
+          });
+        },
+        { rootMargin: "-18% 0px -68% 0px", threshold: 0 }
+      );
+      trackedSections.forEach((sec) => obs.observe(sec));
+    }
+
+    // Progressive enhancement: W3C WebMCP browser-native read-only discovery tools
+    if (typeof navigator !== "undefined" && navigator.modelContext && typeof navigator.modelContext.registerTool === "function") {
+      try {
+        navigator.modelContext.registerTool({
+          name: "inspect_prosode_pricing",
+          description: "Return Prosode pricing, base model specs, context window, and MCP/API endpoints. Optionally pass extra_voices, input_tokens_millions, and output_tokens_millions to estimate total spend.",
+          inputSchema: {
+            type: "object",
+            properties: {
+              extra_voices: {
+                type: "integer",
+                minimum: 0,
+                description: "Number of additional custom voices beyond the free first voice."
+              },
+              input_tokens_millions: {
+                type: "number",
+                minimum: 0,
+                description: "Estimated input token volume in millions."
+              },
+              output_tokens_millions: {
+                type: "number",
+                minimum: 0,
+                description: "Estimated output token volume in millions."
+              }
+            }
+          },
+          annotations: { readOnlyHint: true },
+          execute: (args) => {
+            const input = args && typeof args === "object" ? args : {};
+            const extraVoices = Math.max(0, Math.floor(Number(input.extra_voices) || 0));
+            const inputM = Math.max(0, Number(input.input_tokens_millions) || 0);
+            const outputM = Math.max(0, Number(input.output_tokens_millions) || 0);
+            const estimatedUsd = Number((extraVoices * 10 + inputM * 0.4 + outputM * 1.5).toFixed(4));
+            const payload = {
+              first_voice: "Free + $1 starter credits + 1 free Gen-2 polish retrain",
+              extra_voice_usd: 10,
+              gen2_polish_retrain: "1 free per voice",
+              gen3_plus_retrain_usd: 10,
+              input_per_1m_tokens_usd: 0.40,
+              output_per_1m_tokens_usd: 1.50,
+              base_model: "Qwen3.5-9B-Base (pure pre-RLHF)",
+              training_samples_recommended: "20-200 real emails, posts, or articles",
+              training_time: "~3 minutes",
+              context_window_tokens: 32768,
+              mcp_endpoint: "https://prosode.dev/v1/mcp",
+              mcp_auth: "Browser OAuth 2.1 (PKCE)",
+              openai_api_base_url: "https://prosode.dev/v1",
+              workspace_url: "https://prosode.dev/app",
+              estimate: {
+                extra_voices: extraVoices,
+                input_tokens_millions: inputM,
+                output_tokens_millions: outputM,
+                estimated_total_usd: estimatedUsd
+              }
+            };
+            return {
+              content: [{ type: "text", text: JSON.stringify(payload, null, 2) }]
+            };
+          }
+        });
+
+        navigator.modelContext.registerTool({
+          name: "switch_voice_example",
+          description: "Switch the visible Prosode side-by-side voice comparison workbench to one of four channel examples and return the source AI draft alongside the fine-tuned Prosode output.",
+          inputSchema: {
+            type: "object",
+            properties: {
+              context: {
+                type: "string",
+                enum: ["article", "x_post", "announcement", "cold_email"],
+                description: "Channel voice example: article (Technical essay), x_post (Founder memo), announcement (Product launch), or cold_email (Direct email)."
+              }
+            },
+            required: ["context"]
+          },
+          annotations: { readOnlyHint: true },
+          execute: (args) => {
+            const ctx = args && EXAMPLES[args.context] ? args.context : "article";
+            setReadingMode("human");
+            render(ctx);
+            const section = document.getElementById("comparison");
+            if (section && typeof section.scrollIntoView === "function") {
+              section.scrollIntoView({ behavior: "smooth", block: "nearest" });
+            }
+            const item = EXAMPLES[ctx];
+            const payload = {
+              context: ctx,
+              model: item.proModelId,
+              badge: item.proBadge,
+              prompt: item.prompt,
+              source_ai_draft: item.aiText,
+              prosode_output: item.proText
+            };
+            return {
+              content: [{ type: "text", text: JSON.stringify(payload, null, 2) }]
+            };
+          }
+        });
+
+        navigator.modelContext.registerTool({
+          name: "open_agent_onboarding",
+          description: "Focus the Prosode MCP and HTTP API onboarding panel for a specific client and return the exact zero-secret setup snippet and discovery URLs.",
+          inputSchema: {
+            type: "object",
+            properties: {
+              client: {
+                type: "string",
+                enum: ["claude", "codex", "cursor", "mcp", "prompt", "curl", "openai"],
+                description: "Target agent or API client tab to display."
+              }
+            }
+          },
+          annotations: { readOnlyHint: true },
+          execute: (args) => {
+            const key = args && DEV_SNIPPETS[args.client] ? args.client : "claude";
+            setReadingMode("human");
+            renderDevSnippet(key);
+            const showcase = document.getElementById("devShowcase");
+            if (showcase && typeof showcase.scrollIntoView === "function") {
+              showcase.scrollIntoView({ behavior: "smooth", block: "nearest" });
+            }
+            const payload = {
+              client: key,
+              helper: DEV_HELPERS[key] || "",
+              snippet: DEV_SNIPPETS[key],
+              mcp_endpoint: "https://prosode.dev/v1/mcp",
+              auth: "Browser OAuth 2.1 (PKCE)",
+              skill_url: "https://prosode.dev/SKILL.md",
+              llms_txt_url: "https://prosode.dev/llms.txt",
+              server_card_url: "https://prosode.dev/.well-known/mcp/server-card.json",
+              agent_card_url: "https://prosode.dev/.well-known/agent-card.json"
+            };
+            return {
+              content: [{ type: "text", text: JSON.stringify(payload, null, 2) }]
+            };
+          }
+        });
+      } catch (_err) {
+        // Ignore progressive-enhancement WebMCP registration errors on partial implementations
+      }
+    }
+  </script>
+</body>
+</html>
