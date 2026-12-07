@@ -1,6 +1,6 @@
 <p align="center">
   <a href="https://prosode.dev">
-    <img src="assets/social-preview.png" alt="Prosode - Private voice LoRAs for your AI agent" width="100%" />
+    <img src="assets/social-preview.png" alt="Prosode - Private voice LoRAs for your coding agent" width="100%" />
   </a>
 </p>
 
@@ -14,101 +14,56 @@
 
 # Prosode
 
-**Private voice LoRAs trained on pure pre-RLHF base models, wired straight into your coding agent over MCP.**
+Prosode trains private voice LoRA adapters on pure pre-RLHF `Qwen/Qwen3.5-9B-Base` weights from 20 to 200 real writing samples in roughly 3 minutes on an H100 or H200. It pairs each adapter with inference-time NLI semantic fact reranking via `cross-encoder/nli-deberta-v3-small` and exposes the model over MCP.
 
-Prosode trains a small private LoRA adapter on 20-200 examples of how *you* actually write (~3 min on an H100/H200) and pairs it with inference-time NLI semantic fact reranking (`cross-encoder/nli-deberta-v3-small`). Your frontier coding agent handles the reasoning and exact technical facts; Prosode translates the draft 1-to-1 into your real voice with zero invented numbers, URLs, or claims.
+Your coding agent supplies the exact technical facts, ticket numbers, and URLs but phrases them in generic, forgettable language. Prosode translates that draft 1-to-1 into your writing voice with zero invented numbers or claims.
 
----
+## Hosted Cloud (Skip GPU Setup)
 
-## Why This Exists: The Agent-to-Human Voice Layer
+The full stack is MIT open source so you can audit every file or self-host on your own CUDA GPU.
 
-If you ship software with Claude Code, Cursor, or Codex, you have probably become the human bridge between your coding agent and your PM, engineering team, or clients. Your agent understands the stack trace, knows the exact question that needs answering, and drafts the Slack message or email. Then you read it and realize it screams AI slop and will immediately trip your PM's or client's spidey-sense.
+If you want your coding agent speaking in your voice in 3 minutes, without provisioning an H100 or H200, [prosode.dev](https://prosode.dev) runs the exact same pipeline as a managed service.
 
-The same thing happens on outbound cold email replies, founder updates, PR descriptions, and essays. Prompting a frontier chat model with "sound casual, write like me, no fluff" does not fix it because **RLHF post-training permanently narrows the model's token distribution and flattens sentence-length burstiness**.
+Your first custom voice is free with $1 in starter credits and a free Gen-2 polish retrain. Additional voices cost $10 flat. Inference is $0.40 per 1M input tokens and $1.50 per 1M output tokens over Browser OAuth 2.1 MCP.
 
-Prosode fixes this at the weight level:
-1. **Pure pre-RLHF base weights only** (`Qwen/Qwen3.5-9B-Base` default, or `google/gemma-4-E4B`; never `-Instruct` or `-Chat`).
-2. **Pre-2022 human prose foundation** mixed with your 20-200 cleaned samples so natural human cadence survives fine-tuning.
-3. **Zero-Orphan Cleanroom + choppy lossless notes** so zero synthetic chat phrasing enters training while 100% of numbers, URLs, and entities stay intact.
-4. **K=6 candidate sampling + DeBERTa-v3 NLI semantic fact reranking** at inference time so your agent's facts survive verbatim in your voice.
-
----
-
-## Skip the GPU Setup: Hosted Prosode Cloud (1st Voice Free)
-
-This entire repo is MIT open source so you can audit every line or self-host on your own GPUs. If you just want your coding agent speaking in your voice in 3 minutes without provisioning an H100/H200, use **[prosode.dev](https://prosode.dev)**:
-
-- **1st custom voice free** (+ $1 API credits included, free Gen-2 polish retrain)
-- **Zero-key Browser OAuth 2.1** over Streamable HTTP MCP
-- **~3 min hosted training** on isolated GPUs, **2-5s warm inference**, 32k context
-- **$10 flat** per additional voice, **$0.40 / 1M input** and **$1.50 / 1M output** tokens
-
-### Connect in One Command
-
-**Claude Code**
 ```bash
+# Claude Code
 claude mcp add --transport http prosode https://prosode.dev/v1/mcp
-```
 
-**Codex CLI**
-```bash
+# Codex CLI
 codex mcp add prosode --url https://prosode.dev/v1/mcp
 ```
 
-**Cursor (`.cursor/mcp.json`)**
+For Cursor (`.cursor/mcp.json`):
 ```json
 {
   "mcpServers": {
-    "prosode": {
-      "type": "http",
-      "url": "https://prosode.dev/v1/mcp"
-    }
+    "prosode": { "type": "http", "url": "https://prosode.dev/v1/mcp" }
   }
 }
 ```
 
----
+## Agent-Driven Setup
 
-## Agent-First Setup (Zero Manual Work)
+We include a few additional files in the repository such as [`SKILL.md`](./SKILL.md), [`AGENTS.md`](./AGENTS.md), and [`CLAUDE.md`](./CLAUDE.md) to further guide coding agents. With [`llms.txt`](./llms.txt), coding agents can now handle the entire setup process, from gathering example messages to training and deploying the model.
 
-Nobody wants to manually collect 50 writing samples, clean JSONL, or wire configs by hand. This repo ships with native [`SKILL.md`](./SKILL.md), [`AGENTS.md`](./AGENTS.md), [`CLAUDE.md`](./CLAUDE.md), and [`llms.txt`](./llms.txt) instructions designed to be driven end-to-end by your coding agent.
+Point Claude Code, Cursor, Codex, or Antigravity at the repository and the agent will do the rest: gather between 20 to 200 real messages for one channel, run the cleanroom filter, train your LoRA adapter, and wire up `draft_in_voice`.
 
-Paste this into **Claude Code**, **Cursor**, **Codex**, or **Antigravity**:
+> Read `SKILL.md` in `https://github.com/jordan-gibbs/prosode`. Connect Prosode MCP (hosted `https://prosode.dev/v1/mcp` if no 24GB+ CUDA GPU is attached, or self-host locally if one is), help me collect 30-100 real messages for one channel, train my voice LoRA, and route human-facing drafts through `draft_in_voice`.
 
-> Read `SKILL.md` in `https://github.com/jordan-gibbs/prosode` (or this local clone). Connect Prosode MCP (use hosted `https://prosode.dev/v1/mcp` if I don't have a 24GB+ CUDA GPU attached, or self-host locally if I do). Help me gather 30-100 real messages I wrote for one channel, preview them with the cleanroom filter, train my private voice LoRA, and start using `draft_in_voice` whenever you draft human-facing messages for me.
-
----
-
-## Self-Hosted (MIT) vs. Prosode Cloud
-
-| Capability | Self-Hosted (This Repo, MIT) | Hosted Cloud ([prosode.dev](https://prosode.dev)) |
-| --- | --- | --- |
-| **License & Source** | 100% MIT open source (engine + MCP + Worker) | Runs the exact same open-source pipeline |
-| **GPU Requirement** | Bring your own CUDA GPU (24GB+ VRAM / H100/H200) | Managed cold/warm GPUs (zero setup) |
-| **MCP Integration** | Local stdio (`mcp/local_mcp_server.py`) or self-hosted Worker | 1-command Streamable HTTP + Browser OAuth 2.1 |
-| **Training Speed** | ~3 min on H100/H200 (slower on consumer GPUs) | ~3 min managed training |
-| **Warm Inference** | vLLM 0.21 + PEFT fallback (2-5s warm) | 2-5s warm, scales to $0/hr idle |
-| **Cloud Edit Flywheel** | Self-managed JSONL + retrain | Built-in `save_voice_edit` + free Gen-2 retrain |
-| **Cost** | Your GPU / cloud bill | 1st voice free + $1 credits, $10 extra voices, $0.40/$1.50 per 1M tokens |
-
----
-
-## How the Pipeline Works
+## How It Works
 
 <p align="center">
   <img src="assets/pipeline-architecture.png" alt="Prosode 4-stage voice adapter pipeline" width="100%" />
 </p>
 
-1. **Zero-Orphan Cleanroom (`engine/cleanroom.py`)**: Strips signatures, newsletter CTAs, reply openers, quote blocks, AI pastes, and broken media references ("look at the screenshot below") so only clean standalone human prose enters training.
-2. **Choppy Lossless Notes + Pure Pre-RLHF LoRA (`engine/daytona_train_job.py`)**: Extracts 4-9 word shorthand fact bullets using `Qwen/Qwen3-4B` with deterministic anchor preservation (100% of URLs, `$`, `%`, `@handles`, numbers), mixes with 400 pre-2022 human passages (`cc_news` + `c4`), and trains a LoRA (`r=16, alpha=32`) on pure `Qwen/Qwen3.5-9B-Base`.
-3. **1-to-1 Voice Translation + K=6 NLI Fact Reranking (`engine/daytona_infer_server.py`)**: Your frontier agent writes complete, accurate `source_text`. Prosode strips synthetic phrasing into lossless notes, samples `K=6` candidates from the pure base + LoRA adapter, and selects the winner with `cross-encoder/nli-deberta-v3-small` semantic entailment + exact anchor verification.
-4. **Zero-AI-Rewrite Revisions (`/revise`)**: Never rewrite Prosode's output with a frontier chat LLM (that re-injects RLHF token distributions). Use `mode="atomic"` for instant word/number patches, or `mode="reroll_span"` with positive `replacement_facts` to re-roll a single paragraph in the trained voice.
+The Zero-Orphan Cleanroom in [`engine/cleanroom.py`](./engine/cleanroom.py) filters your 20 to 200 raw samples, dropping email signatures, quoted threads, newsletter CTAs, AI pastes, and broken media references.
 
----
+Next, [`engine/daytona_train_job.py`](./engine/daytona_train_job.py) extracts lossless 4 to 9 word fact bullets, preserving 100% of URLs, dollar figures, and other numbers. It then mixes them with 400 pre-2022 human-written passages from `cc_news` and `c4`.
 
-## Verified Benchmarks
+We train a LoRA adapter (`r=16`, `alpha=32`) on pure pre-RLHF `Qwen/Qwen3.5-9B-Base` weights. At inference time, [`engine/daytona_infer_server.py`](./engine/daytona_infer_server.py) samples `K=6` candidates through vLLM or PEFT and reranks them with `cross-encoder/nli-deberta-v3-small` plus exact anchor checks. Edits go through `/revise` using instant atomic patches or single-span re-rolls from positive `replacement_facts` so no RLHF chat model ever rewrites the final text.
 
-Every metric below was measured on unseen held-out prompts against raw frontier chat drafts (full methodology and raw artifacts in [`benchmarks/README.md`](./benchmarks/README.md)).
+## Benchmarks
 
 <p align="center">
   <img src="assets/benchmark-detectors.png" alt="Multi-detector blind evaluation results" width="100%" />
@@ -118,110 +73,39 @@ Every metric below was measured on unseen held-out prompts against raw frontier 
   <img src="assets/benchmark-slop.png" alt="Slop score, burstiness, and hallucination audit" width="100%" />
 </p>
 
-| Metric | Raw Frontier AI Draft | Prosode Voice Adapter |
-| --- | --- | --- |
-| **Pangram 4.1** (274-word held-out `clear_essay`, 0 edits) | 100% AI | **100% Human Written** |
-| **Imbue Qwen3-4B AI Detector** | 88.1% AI | **24.9% AI** |
-| **Fast-DetectGPT** (higher = more human) | -4.06 | **-0.40** |
-| **Binoculars** (lower = more human) | 1.224 | **0.985** |
-| **`sam-paech/slop-score`** (`n=90` unseen; startup `n=10`) | 27.6 (startup: 27.1) | **13.2** (startup: **6.7**, -75%) |
-| **Mechanical AI words & contrast patterns / 1k** | 4.48 / 1k | **0.00 / 1k** |
-| **Sentence-length burstiness (std dev)** | 4.1 w | **10.0 w** |
-| **Exact facts kept (`extract_facts`)** | baseline | **97.5%** (39/40) |
-| **Hallucinated URLs, dollars, or stats** | baseline | **0 / 8** |
-| **Semantic Match** (2.2% 4-gram overlap) | baseline | **0.91 cos** |
+Full numbers and the verbatim 274-word output scored **100% Human Written** on Pangram 4.1 (`slop-score = 1.2`, 0 edits) live in [`benchmarks/README.md`](./benchmarks/README.md) and [`benchmarks/clear_essay_pangram_4_1.txt`](./benchmarks/clear_essay_pangram_4_1.txt).
 
-Read the unedited 274-word output scored **100% Human Written** on Pangram 4.1 (`slop-score = 1.2`) in [`benchmarks/clear_essay_pangram_4_1.txt`](./benchmarks/clear_essay_pangram_4_1.txt).
+## Self-Hosting
 
----
-
-## Self-Host Quickstart (Local CUDA GPU)
-
-Requires Python 3.10+ and a CUDA GPU (24GB+ VRAM recommended for `Qwen/Qwen3.5-9B-Base` bf16 training and vLLM serving; no Daytona or Cloudflare account needed for local runs).
-
-### 1. Install and Run CPU Unit Tests
+Requires Python 3.10+ and a CUDA GPU (24GB+ VRAM recommended for `Qwen/Qwen3.5-9B-Base` bf16 training and serving).
 
 ```bash
 git clone https://github.com/jordan-gibbs/prosode.git
 cd prosode
 pip install -r engine/requirements.txt
 pytest engine/test_backend.py -v
-```
 
-### 2. Clean Your Writing Samples
-
-Prepare a `.jsonl` file (`{"text": "..."}` per line) or blank-line-separated `.txt` with 20-200 real examples from one channel:
-
-```bash
+# Clean samples, train a LoRA, and serve locally
 python engine/prosode_cli.py clean samples.jsonl
-```
-
-### 3. Train Your Private Voice LoRA
-
-```bash
-python engine/prosode_cli.py train \
-  --voice pm_slack \
-  --samples samples.jsonl \
-  --voice-desc "Direct engineer messaging a PM on Slack, concise and concrete" \
-  --output ./adapters/pm_slack
-```
-
-### 4. Serve Multi-LoRA Inference + NLI Reranking
-
-```bash
+python engine/prosode_cli.py train --voice my_voice --samples samples.jsonl --output ./adapters/my_voice
 export PROSODE_INTERNAL_SECRET="local-dev-secret"
 python engine/prosode_cli.py serve --port 8000
+
+# Translate a draft via CLI (or attach mcp/local_mcp_server.py for local stdio MCP)
+python engine/prosode_cli.py draft --adapter ./adapters/my_voice --text "PR #412 fixes the Stripe webhook retry bug..."
 ```
 
-### 5. Draft via CLI or Local Stdio MCP
-
-```bash
-python engine/prosode_cli.py draft \
-  --adapter ./adapters/pm_slack \
-  --text "The Stripe webhook retry bug in PR #412 is caused by duplicate event IDs on checkout.session.completed. I added an idempotency key in D1 and want to confirm whether we should backfill the 14 failed events from Tuesday before deploying at 3pm ET."
-```
-
-Or connect Claude Code / Cursor directly to your local GPU via [`mcp/local_mcp_server.py`](./mcp/local_mcp_server.py) (see [`mcp/claude-code.md`](./mcp/claude-code.md)).
-
----
-
-## Full Production Stack (`server/`)
-
-This repository also open-sources the complete multi-tenant Cloudflare Worker control plane in [`server/`](./server/):
-- Streamable HTTP MCP server with Browser OAuth 2.1 + PKCE (`server/src/mcp.js`, `server/src/oauth.js`)
-- REST API (`/v1/draft`, `/v1/revise`, `/v1/chat/completions`, `/v1/voices`)
-- D1 SQLite schema & migrations (`server/migrations/`)
-- Daytona Cold-GPU orchestration (`server/src/daytona.js`, scales to $0/hr idle)
-- Studio web UI (`server/public/app.html`)
-
-See [`server/SECRETS_CHECKLIST.md`](./server/SECRETS_CHECKLIST.md) and [`server/wrangler.example.jsonc`](./server/wrangler.example.jsonc) to deploy your own cloud instance.
-
----
-
-## Repository Structure
+For local stdio MCP configs see [`mcp/claude-code.md`](./mcp/claude-code.md). For the full multi-tenant Cloudflare Worker + D1 + R2 + OAuth 2.1 control plane and `/app` Studio UI, see [`server/SECRETS_CHECKLIST.md`](./server/SECRETS_CHECKLIST.md).
 
 ```text
 prosode/
-├── SKILL.md                  # Agent Skill (Claude Code, Cursor, Codex, Antigravity)
-├── AGENTS.md                 # Autonomous coding agent guide & invariants
-├── CLAUDE.md                 # Claude Code quickstart
-├── llms.txt                  # Machine-readable repository & MCP index
-├── .mcp.json                 # Drop-in Hosted Prosode Cloud MCP config
-├── engine/
-│   ├── cleanroom.py          # Zero-Orphan Cleanroom, human_faithful_v3, K=6 guards
-│   ├── daytona_train_job.py  # Pure pre-RLHF LoRA trainer (local GPU or Daytona + R2)
-│   ├── daytona_infer_server.py # vLLM 0.21 + PEFT multi-LoRA server + DeBERTa-v3 NLI
-│   ├── prosode_cli.py        # 1-command local CLI (clean/train/serve/draft/revise)
-│   └── test_backend.py       # CPU verification suite
-├── mcp/
-│   ├── local_mcp_server.py   # Zero-dependency stdio MCP bridge for local GPUs
-│   ├── claude-code.md        # Hosted + local setup commands
-│   └── cursor-mcp.json       # Drop-in Cursor config
-├── server/                   # Full Cloudflare Worker + D1 + R2 + OAuth 2.1 + Studio UI
-├── benchmarks/               # Multi-detector evals & verbatim Pangram 4.1 essay
-└── assets/                   # Social preview & benchmark visuals
+├── SKILL.md, AGENTS.md, CLAUDE.md, llms.txt   # Agent-driven setup instructions
+├── engine/                                    # Cleanroom, LoRA trainer, vLLM/PEFT + NLI server, CLI, tests
+├── mcp/                                       # Zero-dependency local stdio MCP bridge & client configs
+├── server/                                    # Cloudflare Worker API, OAuth 2.1 MCP, D1 migrations, Studio UI
+└── benchmarks/                                # Detector evaluations & verbatim Pangram 4.1 essay
 ```
 
 ## License
 
-MIT License. See [`LICENSE`](./LICENSE). Built by [Jordan Gibbs](https://github.com/jordan-gibbs) for [Prosode](https://prosode.dev).
+MIT. See [`LICENSE`](./LICENSE). Prose sections in this README were drafted with Prosode (`prosode_craft_launch`).
