@@ -18,43 +18,18 @@ Prosode trains private voice LoRA adapters on pure pre-RLHF `Qwen/Qwen3.5-9B-Bas
 
 Your coding agent supplies the exact technical facts, ticket numbers, and URLs but phrases them in generic, forgettable language. Prosode translates that draft 1-to-1 into your writing voice with zero invented numbers or claims.
 
-## Hosted Cloud (Skip GPU Setup)
-
-The full stack is MIT open source so you can audit every file or self-host on your own CUDA GPU.
-
-If you want your coding agent speaking in your voice in 3 minutes, without provisioning an H100 or H200, [prosode.dev](https://prosode.dev) runs the exact same pipeline as a managed service.
-
-Your first custom voice is free with $1 in starter credits and a free Gen-2 polish retrain. Additional voices cost $10 flat. Inference is $0.40 per 1M input tokens and $1.50 per 1M output tokens over Browser OAuth 2.1 MCP.
-
-```bash
-# Claude Code
-claude mcp add --transport http prosode https://prosode.dev/v1/mcp
-
-# Codex CLI
-codex mcp add prosode --url https://prosode.dev/v1/mcp
-```
-
-For Cursor (`.cursor/mcp.json`):
-```json
-{
-  "mcpServers": {
-    "prosode": { "type": "http", "url": "https://prosode.dev/v1/mcp" }
-  }
-}
-```
-
 ## Agent-Driven Setup
 
 We include a few additional files in the repository such as [`SKILL.md`](./SKILL.md), [`AGENTS.md`](./AGENTS.md), and [`CLAUDE.md`](./CLAUDE.md) to further guide coding agents. With [`llms.txt`](./llms.txt), coding agents can now handle the entire setup process, from gathering example messages to training and deploying the model.
 
 Point Claude Code, Cursor, Codex, or Antigravity at the repository and the agent will do the rest: gather between 20 to 200 real messages for one channel, run the cleanroom filter, train your LoRA adapter, and wire up `draft_in_voice`.
 
-> Read `SKILL.md` in `https://github.com/jordan-gibbs/prosode`. Connect Prosode MCP (hosted `https://prosode.dev/v1/mcp` if no 24GB+ CUDA GPU is attached, or self-host locally if one is), help me collect 30-100 real messages for one channel, train my voice LoRA, and route human-facing drafts through `draft_in_voice`.
+> Read `SKILL.md` in `https://github.com/jordan-gibbs/prosode`. Set up Prosode locally if a 24GB+ CUDA GPU is available (or connect the hosted MCP if not), help me collect 30-100 real messages for one channel, train my writing-style LoRA, and route human-facing drafts through `draft_in_voice`.
 
 ## How It Works
 
 <p align="center">
-  <img src="assets/pipeline-architecture.png" alt="Prosode 4-stage voice adapter pipeline" width="100%" />
+  <img src="assets/pipeline-architecture.png" alt="Prosode 4-stage pipeline" width="100%" />
 </p>
 
 The Zero-Orphan Cleanroom in [`engine/cleanroom.py`](./engine/cleanroom.py) filters your 20 to 200 raw samples, dropping email signatures, quoted threads, newsletter CTAs, AI pastes, and broken media references.
@@ -87,15 +62,31 @@ pytest engine/test_backend.py -v
 
 # Clean samples, train a LoRA, and serve locally
 python engine/prosode_cli.py clean samples.jsonl
-python engine/prosode_cli.py train --voice my_voice --samples samples.jsonl --output ./adapters/my_voice
+python engine/prosode_cli.py train --voice my_style --samples samples.jsonl --output ./adapters/my_style
 export PROSODE_INTERNAL_SECRET="local-dev-secret"
 python engine/prosode_cli.py serve --port 8000
 
 # Translate a draft via CLI (or attach mcp/local_mcp_server.py for local stdio MCP)
-python engine/prosode_cli.py draft --adapter ./adapters/my_voice --text "PR #412 fixes the Stripe webhook retry bug..."
+python engine/prosode_cli.py draft --adapter ./adapters/my_style --text "PR #412 fixes the Stripe webhook retry bug..."
 ```
 
 For local stdio MCP configs see [`mcp/claude-code.md`](./mcp/claude-code.md). For the full multi-tenant Cloudflare Worker + D1 + R2 + OAuth 2.1 control plane and `/app` Studio UI, see [`server/SECRETS_CHECKLIST.md`](./server/SECRETS_CHECKLIST.md).
+
+## Hosted Option
+
+The full stack is MIT open source so you can audit every file or self-host on your own CUDA GPU.
+
+If you want your coding agent speaking in your voice in 3 minutes, without provisioning an H100 or H200, [prosode.dev](https://prosode.dev) runs the exact same pipeline as a managed service.
+
+Your first custom voice is free with $1 in starter credits and a free Gen-2 polish retrain. Additional voices cost $10 flat. Inference is $0.40 per 1M input tokens and $1.50 per 1M output tokens over Browser OAuth 2.1 MCP.
+
+```bash
+# Claude Code
+claude mcp add --transport http prosode https://prosode.dev/v1/mcp
+
+# Codex CLI
+codex mcp add prosode --url https://prosode.dev/v1/mcp
+```
 
 ```text
 prosode/
