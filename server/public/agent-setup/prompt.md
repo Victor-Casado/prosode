@@ -61,7 +61,8 @@ Important quality rules:
 ## Step 4: Draft, revise, and improve over time
 
 - **Drafting (`draft_in_voice`):**
-  - For the most authentic cadence, pass **short, choppy factual bullet points** via `notes` (or a complete factual `source_text` containing every exact number, date, URL, name, and `@handle`).
+  - When drafting from scratch, pass **clear, unpolished factual bullet points** via `notes` (plain facts, no prose polish, keeping who-does-what explicit). This lets the voice LoRA compose in the writer's real cadence instead of mirroring AI sentence structure.
+  - When translating existing text, pass the complete `source_text` containing every exact number, date, URL, name, and `@handle`.
   - Pass a `glossary` object for unfamiliar product names or acronyms so the pre-RLHF base model uses them accurately.
   - Never rewrite Prosode's output with your own chat LLM (doing so overwrites the human token distribution).
 - **Revising (`revise_in_voice`):**

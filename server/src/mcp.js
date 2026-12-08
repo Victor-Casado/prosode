@@ -174,7 +174,7 @@ export const MCP_TOOLS = [
     name: "draft_in_voice",
     title: "Translate or draft text in voice",
     description:
-      "Translate a complete, 100%-accurate source_text draft 1-to-1 into one of your fine-tuned Prosode voice models using K=6 deterministic anchor-recall, zero-hallucination, and human logit-zone safeguards. Innately follows input structure (tagline, title, subtitle, email, or prose) when format is 'auto'/omitted. Pass optional glossary term definitions for unfamiliar proper nouns or product names so the pre-RLHF voice model never misinterprets them.",
+      "Draft or translate text in one of your fine-tuned Prosode voice models using K=6 deterministic anchor-recall, zero-hallucination, and human logit-zone safeguards. When drafting from scratch, prefer passing clear, unpolished factual bullet points via `notes` (no prose polish, keeping who-does-what explicit) so the voice LoRA owns the sentence rhythm; pass `source_text` when translating an existing draft 1-to-1. Innately follows input structure (tagline, title, subtitle, email, or prose) when format is 'auto'/omitted. Pass optional glossary term definitions for unfamiliar proper nouns or product names so the pre-RLHF voice model never misinterprets them.",
     inputSchema: {
       type: "object",
       required: ["model"],
@@ -183,16 +183,16 @@ export const MCP_TOOLS = [
           type: "string",
           description: "Ready voice model slug or ID (e.g. prosode_cold_email).",
         },
-        source_text: {
-          type: "string",
-          description:
-            "Complete, 100%-accurate source draft written by you or the human containing every exact fact, number, dollar figure, name, URL, and @handle. Prosode translates this 1-to-1 into the target voice without inventing facts or dropping links.",
-        },
         notes: {
           type: "array",
           items: { type: "string" },
           description:
-            "Optional alternative to source_text for quick bullet-list drafting (short factual bullet points).",
+            "Preferred when drafting from scratch: clear, unpolished factual bullet points (plain facts, exact numbers/URLs, explicit who-does-what, no prose polish) so Prosode composes in the target voice's real cadence.",
+        },
+        source_text: {
+          type: "string",
+          description:
+            "Use when translating an existing draft 1-to-1: complete, 100%-accurate draft containing every exact fact, number, dollar figure, name, URL, and @handle.",
         },
         glossary: {
           type: "object",
