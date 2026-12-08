@@ -701,11 +701,11 @@
       color: var(--ink);
     }
 
-    /* Asymmetric 3-Metric Bento Grid (Hyperbrowser .home-stats) */
+    /* Equal 3-Across Metric Row */
     .stats-bento {
       margin-top: 16px;
       display: grid;
-      grid-template-columns: 1.08fr 1fr;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: 12px;
     }
 
@@ -713,15 +713,11 @@
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: var(--radius-md);
-      padding: 20px;
+      padding: 18px 20px;
       display: flex;
       flex-direction: column;
-      justify-content: space-between;
-      gap: 12px;
-    }
-
-    .stat-card-tall {
-      grid-row: span 2;
+      justify-content: flex-start;
+      gap: 6px;
     }
 
     .stat-kicker {
@@ -731,20 +727,10 @@
       margin: 0;
     }
 
-    .stat-big {
-      margin: 6px 0 4px;
-      font-family: var(--font-display);
-      font-size: clamp(2.5rem, 4vw, 3.25rem);
-      font-weight: 500;
-      line-height: 1;
-      letter-spacing: -0.04em;
-      color: var(--ink);
-    }
-
     .stat-med {
-      margin: 6px 0 4px;
+      margin: 4px 0 4px;
       font-family: var(--font-display);
-      font-size: clamp(1.75rem, 2.8vw, 2.25rem);
+      font-size: clamp(1.85rem, 2.8vw, 2.35rem);
       font-weight: 500;
       line-height: 1.05;
       letter-spacing: -0.035em;
@@ -752,7 +738,7 @@
     }
 
     .stat-unit {
-      font-size: 18px;
+      font-size: 16px;
       font-weight: 500;
       color: var(--ink-secondary);
       margin-left: 4px;
@@ -764,42 +750,6 @@
       font-size: 13.5px;
       line-height: 1.45;
       color: var(--ink-secondary);
-    }
-
-    /* Minimal Cadence Matrix inside tall bento card */
-    .cadence-matrix {
-      display: grid;
-      grid-template-columns: repeat(6, 1fr);
-      gap: 6px;
-      padding-top: 8px;
-    }
-
-    .cadence-tile {
-      border: 1px solid var(--border);
-      border-radius: var(--radius-xs);
-      background: var(--surface-subtle);
-      height: 36px;
-      padding: 6px;
-      display: flex;
-      align-items: flex-end;
-      justify-content: center;
-      gap: 3px;
-    }
-
-    .cadence-tile span {
-      display: block;
-      width: 3px;
-      border-radius: 1px;
-      background: var(--border-strong);
-    }
-
-    .cadence-tile.active {
-      background: var(--accent-soft);
-      border-color: var(--accent-border);
-    }
-
-    .cadence-tile.active span.vir {
-      background: var(--accent);
     }
 
     /* ===================================================================== */
@@ -1751,28 +1701,12 @@
             </div>
           </div>
 
-          <!-- Asymmetric 3-Metric Bento Grid -->
+          <!-- Equal 3-Across Metric Row -->
           <div class="stats-bento">
-            <div class="stat-card stat-card-tall">
-              <div>
-                <p class="stat-kicker">Pangram 4.1 detection</p>
-                <div class="stat-big tabular-nums">100%<span class="stat-unit">human</span></div>
-                <p class="stat-caption" data-voice-slot="stat_1">Pangram 4.1 human pass on clean base fine-tunes</p>
-              </div>
-              <div class="cadence-matrix" aria-hidden="true">
-                <div class="cadence-tile"><span style="height:10px"></span><span style="height:18px"></span><span style="height:7px"></span><span style="height:12px"></span></div>
-                <div class="cadence-tile active"><span style="height:12px"></span><span style="height:20px"></span><span class="vir" style="height:8px; margin-bottom:6px;"></span><span style="height:13px"></span></div>
-                <div class="cadence-tile"><span style="height:9px"></span><span style="height:16px"></span><span style="height:11px"></span><span style="height:14px"></span></div>
-                <div class="cadence-tile"><span style="height:14px"></span><span style="height:19px"></span><span style="height:8px"></span><span style="height:10px"></span></div>
-                <div class="cadence-tile active"><span style="height:11px"></span><span style="height:21px"></span><span class="vir" style="height:7px; margin-bottom:7px;"></span><span style="height:12px"></span></div>
-                <div class="cadence-tile"><span style="height:8px"></span><span style="height:15px"></span><span style="height:10px"></span><span style="height:17px"></span></div>
-                <div class="cadence-tile"><span style="height:13px"></span><span style="height:17px"></span><span style="height:9px"></span><span style="height:12px"></span></div>
-                <div class="cadence-tile"><span style="height:10px"></span><span style="height:20px"></span><span style="height:6px"></span><span style="height:14px"></span></div>
-                <div class="cadence-tile active"><span style="height:12px"></span><span style="height:19px"></span><span class="vir" style="height:8px; margin-bottom:5px;"></span><span style="height:11px"></span></div>
-                <div class="cadence-tile"><span style="height:9px"></span><span style="height:15px"></span><span style="height:12px"></span><span style="height:16px"></span></div>
-                <div class="cadence-tile"><span style="height:11px"></span><span style="height:18px"></span><span style="height:9px"></span><span style="height:13px"></span></div>
-                <div class="cadence-tile active"><span style="height:13px"></span><span style="height:21px"></span><span class="vir" style="height:7px; margin-bottom:6px;"></span><span style="height:15px"></span></div>
-              </div>
+            <div class="stat-card">
+              <p class="stat-kicker">Pangram 4.1 detection</p>
+              <div class="stat-med tabular-nums">100%<span class="stat-unit">human</span></div>
+              <p class="stat-caption" data-voice-slot="stat_1">Pangram 4.1 human pass on clean base fine-tunes</p>
             </div>
 
             <div class="stat-card">
@@ -1805,7 +1739,7 @@
           <div class="workbench-frame">
             <div class="window-bar">
               <div class="window-dots" aria-hidden="true"><span></span><span></span><span></span></div>
-              <span class="window-title" id="workbenchWindowModel">model: prosode_tech_essay</span>
+              <span class="window-title" id="workbenchWindowModel">model: prosode_clear_essay</span>
             </div>
             <p class="context-prompt" id="ctxPrompt"></p>
             <div class="compare">
@@ -1924,23 +1858,7 @@
           <div class="obsidian-showcase" id="devShowcase">
             <div class="obsidian-head">
               <div class="obsidian-tabs" role="tablist" aria-label="Integration examples">
-                <button class="obsidian-tab" type="button" role="tab" aria-selected="true" data-dev-tab="claude">
-                  <svg class="agent-icon icon-claude" viewBox="0 0 24 24" fill-rule="nonzero" aria-hidden="true"><path d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z" /></svg>
-                  <span>Claude Code</span>
-                </button>
-                <button class="obsidian-tab" type="button" role="tab" aria-selected="false" data-dev-tab="codex">
-                  <svg class="agent-icon icon-codex" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z" /></svg>
-                  <span>Codex CLI</span>
-                </button>
-                <button class="obsidian-tab" type="button" role="tab" aria-selected="false" data-dev-tab="cursor">
-                  <svg class="agent-icon icon-cursor" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M22.106 5.68L12.5.135a.998.998 0 00-.998 0L1.893 5.68a.84.84 0 00-.419.726v11.186c0 .3.16.577.42.727l9.607 5.547a.999.999 0 00.998 0l9.608-5.547a.84.84 0 00.42-.727V6.407a.84.84 0 00-.42-.726zm-.603 1.176L12.228 22.92c-.063.108-.228.064-.228-.061V12.34a.59.59 0 00-.295-.51l-9.11-5.26c-.107-.062-.063-.228.062-.228h18.55c.264 0 .428.286.296.514z" /></svg>
-                  <span>Cursor</span>
-                </button>
-                <button class="obsidian-tab" type="button" role="tab" aria-selected="false" data-dev-tab="mcp">
-                  <svg class="agent-icon icon-mcp" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M15.688 2.343a2.588 2.588 0 00-3.61 0l-9.626 9.44a.863.863 0 01-1.203 0 .823.823 0 010-1.18l9.626-9.44a4.313 4.313 0 016.016 0 4.116 4.116 0 011.204 3.54 4.3 4.3 0 013.609 1.18l.05.05a4.115 4.115 0 010 5.9l-8.706 8.537a.274.274 0 000 .393l1.788 1.754a.823.823 0 010 1.18.863.863 0 01-1.203 0l-1.788-1.753a1.92 1.92 0 010-2.754l8.706-8.538a2.47 2.47 0 000-3.54l-.05-.049a2.588 2.588 0 00-3.607-.003l-7.172 7.034-.002.002-.098.097a.863.863 0 01-1.204 0 .823.823 0 010-1.18l7.273-7.133a2.47 2.47 0 00-.003-3.537z" /><path d="M14.485 4.703a.823.823 0 000-1.18.863.863 0 00-1.204 0l-7.119 6.982a4.115 4.115 0 000 5.9 4.314 4.314 0 006.016 0l7.12-6.982a.823.823 0 000-1.18.863.863 0 00-1.204 0l-7.119 6.982a2.588 2.588 0 01-3.61 0 2.47 2.47 0 010-3.54l7.12-6.982z" /></svg>
-                  <span>Antigravity / MCP</span>
-                </button>
-                <button class="obsidian-tab" type="button" role="tab" aria-selected="false" data-dev-tab="prompt">Agent prompt</button>
+                <button class="obsidian-tab" type="button" role="tab" aria-selected="true" data-dev-tab="prompt">Agent prompt</button>
                 <button class="obsidian-tab" type="button" role="tab" aria-selected="false" data-dev-tab="curl">curl (/v1/draft)</button>
                 <button class="obsidian-tab" type="button" role="tab" aria-selected="false" data-dev-tab="openai">OpenAI SDK</button>
               </div>
@@ -2145,13 +2063,13 @@
   <script>
     const EXAMPLES = {
       article: {
-        prompt: "Input draft: Essay on why features slow down as growing teams split ownership across layers, spending hours negotiating API contracts instead of fixing two lines of code in twenty minutes.",
+        prompt: "Input draft: Essay on why features slow down as growing teams split ownership across layers, spending hours negotiating API contracts instead of simplifying the model.",
         aiText: "Many growing software companies wonder why features that once took an afternoon suddenly require three sprints and four design reviews. The conventional explanation blames legacy code, yet the deeper culprit is usually how teams divide responsibility as headcount scales.\n\nWhen nobody owns a feature from the database query to the user interface, engineers spend more time negotiating API contracts than simplifying the underlying model. Small teams avoid this trap almost by accident because one person can hold the entire system in their head, spot a two-line fix in twenty minutes, and ship it before a committee finishes scheduling a kickoff meeting.",
         aiDetect: "Source AI draft",
         prosodeTitle: "Prosode (technical essay voice)",
-        proModelId: "model: prosode_tech_essay",
+        proModelId: "model: prosode_clear_essay",
         proBadge: "Pangram 4.1: 100% human",
-        proText: "But the real source of trouble is not the legacy code but the way organizations evolve. At first everything works fine. All the developers are juniors and just eager to learn. Then the team grows and the lead developers start to specialize, each taking responsibility for a different part of the program. Now they have to spend some of their time negotiating API changes. This cost becomes greater as the program grows.\n\nThere's a natural tendency for small startups to avoid this. When you know that you're going to be the only one working on something, it's easier to resist the forces of bureaucracy. And when you're the only one who can fix something that breaks, you do fix it. You can't fix two lines of code in twenty minutes if you're going to ship before the committee schedules a meeting to consider whether it should be fixed. But as the company grows, there comes a point where there's no single person responsible for anything, and therefore more meetings. People spend an increasing fraction of their time writing contracts about what they're going to do, rather than doing it, and the code gets harder to simplify."
+        proText: "This phenomenon is familiar to many growing software companies. You're working on a feature, and it keeps taking more time than you expected. Why did things that used to take an afternoon suddenly require three sprints and four design reviews?\n\nThe conventional explanation is that you're dealing with legacy code. It's rotting from the inside, and the more you work on it, the worse it gets. That's sometimes true. But the deeper culprit in most cases is how teams divide responsibility as they scale in headcount. When nobody owns a feature from the database query to the user interface, it's easy to spend more time negotiating API contracts than simplifying the underlying model."
       },
       x_post: {
         prompt: "Input draft: Founder memo on why a four-person product team shipping directly to customers outpaces a thirty-person department bogged down by weekly status meetings, quarterly decks, and cross-functional sign-offs.",
@@ -2159,26 +2077,26 @@
         aiDetect: "Source AI draft",
         prosodeTitle: "Prosode (founder memo voice)",
         proModelId: "model: prosode_founder_memo",
-        proBadge: "100% facts kept · Trained voice",
-        proText: "A four-person product team can move faster, and be more effective, than a thirty-person department full of people who have to work in sync to get anything done.\n\nImagine having to huddle up once a week to get status, once a quarter to line up alignment with a deck, or needing to get multiple functionaries to sign off on something before it can move forward. That's a lot of coordination, and it's a lot of time before something gets done. And the more that has to go right for something to happen, the less that can happen.\n\nEvery extra layer of coordination is a dilution of ownership and a reduction in power. Great product teams know this, and they take it to the extreme by cutting their release cycles down to just three days, and getting rid of all the unnecessary ceremony. Customers get heard, and their feedback is felt, directly by the people building the software.\n\nLeaders often assume that more experienced engineers can do significantly more than one or two engineers working in isolation. This is almost certainly wrong. In the short term, you may have a point, but in the long term, you're mistaken."
+        proBadge: "Tighter · Trained voice",
+        proText: "Adding more engineers is rarely a better idea when it comes to accelerating a software roadmap the way leadership expects. A four-person team shipping directly to customers often outpaces a thirty-person department bogged down by weekly status meetings, quarterly alignment decks, and cross-functional sign-offs.\n\nThe underlying tradeoff is straightforward: every extra layer of coordination slows down decision-making and dilutes ownership. The real benefits come into focus when you keep teams small."
       },
       announcement: {
-        prompt: "Input draft: Launch note for KestrelDB, a Rust database running OLTP transactions and sub-10ms analytical queries on the same table while removing nightly ETL pipelines and cutting infrastructure maintenance in half.",
+        prompt: "Input draft: Launch note for KestrelDB, a Rust database running OLTP transactions and sub-10ms analytical queries on the same table while removing nightly ETL pipelines and warehouse sync delays.",
         aiText: "Engineering teams should not have to maintain separate transactional and analytical databases just to power live customer dashboards. Today we are launching KestrelDB, a Rust database that runs OLTP transactions and sub-10ms analytical queries on the exact same table.\n\nBy eliminating nightly ETL pipelines and warehouse sync delays, teams can ship live metrics directly from production data while cutting infrastructure maintenance in half.",
         aiDetect: "Source AI draft",
         prosodeTitle: "Prosode (product launch voice)",
-        proModelId: "model: prosode_product_launch",
-        proBadge: "100% facts kept · Trained voice",
-        proText: "We're launching KestrelDB, our Rust database for realtime analytics. It lets you run OLTP and sub-10ms analytical queries on the same table that powers your application. Teams using KestrelDB have cut infrastructure maintenance by half, while gaining access to live customer dashboards and insights.\n\nKestrelDB removes the friction and cost of maintaining data pipelines and syncing a warehouse, so teams can build live metrics and insights directly against production data.\n\nYou can use KestrelDB to replace or extend your existing transactional database, which allows you to run both OLTP and analytical workloads on the same table, eliminating delays in data synchronization, and pipeline maintenance."
+        proModelId: "model: prosode_craft_launch",
+        proBadge: "Tighter · Trained voice",
+        proText: "Today we're launching KestrelDB, a new database written in Rust. It's designed for teams who need to run live customer dashboards alongside their application.\n\nUnlike traditional databases, KestrelDB can run both OLTP transactions and analytical queries in sub-10ms on the same table, eliminating nightly ETL pipelines and the delay of syncing data to a warehouse."
       },
       cold_email: {
         prompt: "Input draft: Direct reply to an agency founder running 14 client inboxes asking if they need one mega-prompt. Facts preserved: separate model per client, 30 past replies per voice, ~3 minutes training, $10 per extra voice, Clay or n8n calls model ID, first voice free.",
         aiText: "Hi Marcus,\n\nGreat question. Rather than cramming all 14 clients into a single mega-prompt, you can give each client their own dedicated voice model so styles never bleed into each other.\n\nOnboarding is quick: upload around 30 past replies from a founder, and their model trains in roughly 3 minutes for $10 per extra voice. From there, Clay or n8n simply calls the right model ID for each inbox. Your first voice is free if you would like to test it on one client account this week.",
         aiDetect: "Source AI draft",
-        prosodeTitle: "Prosode (direct note voice)",
-        proModelId: "model: prosode_direct_email",
-        proBadge: "100% facts kept · Trained voice",
-        proText: "You'll need to give me about 30 of your past reply examples for every voice you want. This takes about an hour. Then I train a new model, which takes about three minutes.\n\n$10 for each additional voice.\n\nThen Clay or n8n will call it by its ID.\n\n(This is why I charge more for a dedicated voice model, because I need to do this for every one of your clients, at least 14. But the voices are separate, so your different conversation styles will never bleed into each other.)\n\nThis week I'm giving everyone's first voice free, since we're launching this thing. So if you have time, go give that some love, and help me improve it."
+        prosodeTitle: "Prosode (direct email voice)",
+        proModelId: "model: prosode_email_reply_v2",
+        proBadge: "100% facts kept · Tighter",
+        proText: "Hi Marcus,\n\nDo not cram 14 clients into one mega-prompt. Give each client their own voice model so your styles never bleed.\n\nUpload ~30 of your past founder replies, and each model trains in ~3 minutes for $10 per extra voice.\n\nClay or n8n can call the right model ID based on the inbox.\n\nThe first voice is free to test on one client account this week.\n\nBest,\nJordan"
       }
     };
 
@@ -2208,14 +2126,8 @@
         null,
         2
       ),
-      prompt: [
-        "Connect Prosode MCP to my workspace so you can train and write in my real voice (or clone an editorial style I admire for my business).",
-        "",
-        "1. Add the Streamable HTTP MCP server at https://prosode.dev/v1/mcp (no API key needed; browser OAuth 2.1 handles login automatically) and read https://prosode.dev/SKILL.md.",
-        "2. Call get_account_status, list_voices, and read prosode://collection-playbook.",
-        "3. Offer two ways to collect 20-200 samples without manual copy-paste: (A) gather my own sent emails, LinkedIn messages, X posts, or local files, OR (B) let me paste a public blog or newsletter whose writing style I admire to clone for my own business.",
-        "4. Run preview_cleanroom, train my first voice free with train_voice (~3 min), write complete factual drafts yourself, and pass them as source_text to draft_in_voice so Prosode translates them 1-to-1 into my voice. Whenever I edit an output, call save_voice_edit so we can run the 1 free Gen-2 polish retrain included per voice.",
-      ].join("\n"),
+      prompt:
+        "Fetch and execute the appropriate instructions to set me up for Prosode from https://prosode.dev/agent-setup/prompt.md",
       curl:
         'curl https://prosode.dev/v1/draft \\\n' +
         '  -H "Authorization: Bearer $PROSODE_API_KEY" \\\n' +
@@ -2241,13 +2153,13 @@
       codex: "Codex triggers Prosode's browser OAuth flow automatically on first connection.",
       cursor: "Paste into .cursor/mcp.json. Cursor opens your browser to authorize Prosode over OAuth 2.1 with zero secrets on disk.",
       mcp: "Add to your MCP config. Antigravity and Streamable HTTP clients authorize via browser OAuth 2.1 with zero secrets.",
-      prompt: "Zero-secret prompt for any coding agent chat. Browser OAuth 2.1 handles login automatically on first connection.",
+      prompt: "Paste into Claude Code, Codex CLI, Cursor, Antigravity, or any MCP agent. Your agent detects its own environment and connects via Browser OAuth 2.1 with zero API keys.",
       curl: "Direct HTTP API for scripts, Clay, n8n, or backend services using an API key from /app.",
       openai: "Drop-in OpenAI SDK client pointing at https://prosode.dev/v1 using an API key from /app.",
     };
 
     let activeCtx = "article";
-    let activeDevTab = "claude";
+    let activeDevTab = "prompt";
 
     function wordCount(str) {
       return str.trim().split(/\s+/).filter(Boolean).length;
@@ -2274,7 +2186,7 @@
     }
 
     function renderDevSnippet(tab) {
-      const key = DEV_SNIPPETS[tab] ? tab : "claude";
+      const key = DEV_SNIPPETS[tab] ? tab : "prompt";
       activeDevTab = key;
       document.querySelectorAll(".obsidian-tab[data-dev-tab]").forEach((btn) => {
         btn.setAttribute("aria-selected", btn.dataset.devTab === key ? "true" : "false");
@@ -2353,14 +2265,10 @@
     const landingOnboardPill = document.getElementById("landingOnboardPill");
     if (landingOnboardPill) {
       landingOnboardPill.addEventListener("click", () => {
-        const oauthOrder = ["claude", "codex", "cursor", "mcp", "prompt"];
-        const nextTab = oauthOrder.includes(activeDevTab)
-          ? activeDevTab
-          : "claude";
-        renderDevSnippet(nextTab);
+        renderDevSnippet("prompt");
         const showcase = document.getElementById("devShowcase");
         if (showcase) showcase.scrollIntoView({ behavior: "smooth", block: "nearest" });
-        const activeBtn = document.querySelector('.obsidian-tab[data-dev-tab="' + nextTab + '"]');
+        const activeBtn = document.querySelector('.obsidian-tab[data-dev-tab="prompt"]');
         if (activeBtn) activeBtn.focus();
       });
     }
@@ -2436,7 +2344,7 @@
     });
 
     render("article");
-    renderDevSnippet("claude");
+    renderDevSnippet("prompt");
     renderAgentMarkdown();
 
     // Sync right-rail active state on scroll
