@@ -1,0 +1,23 @@
+{
+  "name": "prosode",
+  "version": "0.4.0",
+  "description": "Write new content in your own voice by training private writing-style text models. Prosode can train a model on as little as 20 to 200 samples of your own writing.",
+  "author": {
+    "name": "Thalient Labs Inc.",
+    "email": "hello@prosode.dev",
+    "url": "https://prosode.dev"
+  },
+  "homepage": "https://prosode.dev",
+  "repository": "https://github.com/jordan-gibbs/prosode",
+  "privacyPolicyUrl": "https://prosode.dev/privacy",
+  "license": "MIT",
+  "keywords": [
+    "writing-style",
+    "voice-model",
+    "lora",
+    "mcp",
+    "drafting",
+    "prosode"
+  ],
+  "mcpServers": "./.mcp.json"
+}
