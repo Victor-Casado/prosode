@@ -29,13 +29,25 @@
         "@type": "Organization",
         "@id": "https://prosode.dev/#organization",
         "name": "Prosode",
+        "legalName": "Thalient Labs Inc.",
         "url": "https://prosode.dev/",
         "logo": {
           "@type": "ImageObject",
-          "url": "https://prosode.dev/assets/og-card.png",
-          "width": 1200,
-          "height": 630
+          "url": "https://prosode.dev/brand/icon-512.png",
+          "width": 512,
+          "height": 512
         },
+        "founder": {
+          "@type": "Person",
+          "@id": "https://prosode.dev/#founder",
+          "name": "Jordan Gibbs",
+          "url": "https://github.com/jordan-gibbs"
+        },
+        "sameAs": [
+          "https://github.com/jordan-gibbs/prosode",
+          "https://glama.ai/mcp/connectors/io.github.jordan-gibbs/prosode",
+          "https://registry.modelcontextprotocol.io/v0/servers?search=prosode"
+        ],
         "email": "hello@prosode.dev",
         "description": "Private fine-tuned models trained on your writing styles using pure pre-RLHF Qwen3.5-9B-Base weights in about 3 minutes, served over Browser OAuth 2.1 MCP and an OpenAI-compatible HTTP API.",
         "contactPoint": {
@@ -83,12 +95,12 @@
           {
             "@type": "Offer",
             "name": "Metered Input Tokens",
-            "price": "0.40",
+            "price": "1.20",
             "priceCurrency": "USD",
-            "description": "$0.40 per 1M input tokens across a 32k context window.",
+            "description": "$1.20 per 1M input tokens across a 32k context window.",
             "priceSpecification": {
               "@type": "UnitPriceSpecification",
-              "price": 0.40,
+              "price": 1.20,
               "priceCurrency": "USD",
               "referenceQuantity": {
                 "@type": "QuantitativeValue",
@@ -100,12 +112,12 @@
           {
             "@type": "Offer",
             "name": "Metered Output Tokens",
-            "price": "1.50",
+            "price": "4.50",
             "priceCurrency": "USD",
-            "description": "$1.50 per 1M output tokens across a 32k context window.",
+            "description": "$4.50 per 1M output tokens across a 32k context window.",
             "priceSpecification": {
               "@type": "UnitPriceSpecification",
-              "price": 1.50,
+              "price": 4.50,
               "priceCurrency": "USD",
               "referenceQuantity": {
                 "@type": "QuantitativeValue",
@@ -186,7 +198,7 @@
             "name": "How does Prosode pricing work?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Your first custom voice is free and includes $1 in starter drafting credits plus 1 free Gen-2 polish retrain. Each additional channel voice (with its own 1 free Gen-2 polish retrain) or Gen 3+ retrain costs $10 flat. Metered drafting is billed at $0.40 per 1M input tokens and $1.50 per 1M output tokens across a 32k context window."
+              "text": "Your first custom voice is free and includes $1 in starter drafting credits plus 1 free Gen-2 polish retrain. Each additional channel voice (with its own 1 free Gen-2 polish retrain) or Gen 3+ retrain costs $10 flat. Metered drafting is billed at $1.20 per 1M input tokens and $4.50 per 1M output tokens across a 32k context window."
             }
           },
           {
@@ -1663,7 +1675,11 @@
           <a class="rail-link" href="#pricing">Pricing</a>
           <a class="rail-link" href="#start">Early access</a>
           <a class="rail-link" href="#faq">FAQ</a>
+          <a class="rail-link" href="/benchmarks">Benchmarks</a>
+          <a class="rail-link" href="/tools/slop-checker">Slop checker</a>
+          <a class="rail-link" href="/tools/prompt-vs-finetune-calculator">Cost calculator</a>
           <a class="rail-link" href="/blog">Blog</a>
+          <a class="rail-link" href="/docs">Docs</a>
           <a class="rail-link" href="/app">Console <span class="mono" style="font-size: 12px;">&#8599;</span></a>
         </nav>
       </div>
@@ -1729,8 +1745,8 @@
 
           <div class="tab-row">
             <div class="tabs" role="tablist" aria-label="Writing contexts">
-              <button class="tab" role="tab" aria-selected="true" data-ctx="article" type="button">Technical essay</button>
-              <button class="tab" role="tab" aria-selected="false" data-ctx="x_post" type="button">Founder memo</button>
+              <button class="tab" role="tab" aria-selected="true" data-ctx="x_post" type="button">Founder memo</button>
+              <button class="tab" role="tab" aria-selected="false" data-ctx="article" type="button">Technical essay</button>
               <button class="tab" role="tab" aria-selected="false" data-ctx="announcement" type="button">Product launch</button>
               <button class="tab" role="tab" aria-selected="false" data-ctx="cold_email" type="button">Direct email</button>
             </div>
@@ -1739,7 +1755,7 @@
           <div class="workbench-frame">
             <div class="window-bar">
               <div class="window-dots" aria-hidden="true"><span></span><span></span><span></span></div>
-              <span class="window-title" id="workbenchWindowModel">model: prosode_clear_essay</span>
+              <span class="window-title" id="workbenchWindowModel">model: prosode_founder_memo</span>
             </div>
             <p class="context-prompt" id="ctxPrompt"></p>
             <div class="compare">
@@ -1873,7 +1889,7 @@
         <section id="pricing" class="section-band">
           <h2>Simple pricing</h2>
           <div class="prose-block">
-            <p class="max-w-prose" data-prose="3" data-voice-slot="pricing_lead">Your first custom voice fine-tune is free with $1 in starter drafting credits, and 1 free Gen-2 polish retrain is included per voice. Every additional voice or Gen 3+ retrain costs $10 flat and finishes in about 3 minutes. Metered translation is $0.40 per million input tokens and $1.50 per million output tokens across a 32k context window.</p>
+            <p class="max-w-prose" data-prose="3" data-voice-slot="pricing_lead">Your first custom voice fine-tune is free with $1 in starter drafting credits, and 1 free Gen-2 polish retrain is included per voice. Every additional voice or Gen 3+ retrain costs $10 flat and finishes in about 3 minutes. Metered translation is $1.20 per million input tokens and $4.50 per million output tokens across a 32k context window.</p>
           </div>
 
           <div class="pricing-strip">
@@ -1889,7 +1905,7 @@
             </div>
             <div class="pricing-col">
               <span class="pricing-tier">Metered drafting</span>
-              <span class="pricing-figure tabular-nums">$0.40 / $1.50</span>
+              <span class="pricing-figure tabular-nums">$1.20 / $4.50</span>
               <span class="pricing-sub">Per 1M input and output tokens across a 32k context window.</span>
             </div>
           </div>
@@ -1954,7 +1970,7 @@
             </div>
             <div class="faq-item">
               <dt>How does Prosode pricing work?</dt>
-              <dd>Your first custom voice is free and includes $1 in starter drafting credits plus 1 free Gen-2 polish retrain. Each additional channel voice (with its own 1 free Gen-2 polish retrain) or Gen 3+ retrain costs $10 flat. Metered drafting is billed at $0.40 per 1M input tokens and $1.50 per 1M output tokens across a 32k context window.</dd>
+              <dd>Your first custom voice is free and includes $1 in starter drafting credits plus 1 free Gen-2 polish retrain. Each additional channel voice (with its own 1 free Gen-2 polish retrain) or Gen 3+ retrain costs $10 flat. Metered drafting is billed at $1.20 per 1M input tokens and $4.50 per 1M output tokens across a 32k context window.</dd>
             </div>
             <div class="faq-item">
               <dt>What is a Gen-2 polish retrain, and is my writing data kept private?</dt>
@@ -2016,7 +2032,11 @@
             <li><a href="#how">How it works</a></li>
             <li><a href="#pricing">Pricing</a></li>
             <li><a href="#faq">FAQ</a></li>
+            <li><a href="/benchmarks">Benchmarks</a></li>
+            <li><a href="/tools/slop-checker">Slop checker</a></li>
+            <li><a href="/tools/prompt-vs-finetune-calculator">Cost calculator</a></li>
             <li><a href="/blog">Blog</a></li>
+            <li><a href="/docs">Docs</a></li>
             <li><a href="#start">Early access</a></li>
           </ul>
         </div>
@@ -2062,32 +2082,32 @@
 
   <script>
     const EXAMPLES = {
-      article: {
-        prompt: "Input draft: Essay on why features slow down as growing teams split ownership across layers, spending hours negotiating API contracts instead of simplifying the model.",
-        aiText: "Many growing software companies wonder why features that once took an afternoon suddenly require three sprints and four design reviews. The conventional explanation blames legacy code, yet the deeper culprit is usually how teams divide responsibility as headcount scales.\n\nWhen nobody owns a feature from the database query to the user interface, engineers spend more time negotiating API contracts than simplifying the underlying model. Small teams avoid this trap almost by accident because one person can hold the entire system in their head, spot a two-line fix in twenty minutes, and ship it before a committee finishes scheduling a kickoff meeting.",
-        aiDetect: "Source AI draft",
-        prosodeTitle: "Prosode (technical essay voice)",
-        proModelId: "model: prosode_clear_essay",
-        proBadge: "Pangram 4.1: 100% human",
-        proText: "This phenomenon is familiar to many growing software companies. You're working on a feature, and it keeps taking more time than you expected. Why did things that used to take an afternoon suddenly require three sprints and four design reviews?\n\nThe conventional explanation is that you're dealing with legacy code. It's rotting from the inside, and the more you work on it, the worse it gets. That's sometimes true. But the deeper culprit in most cases is how teams divide responsibility as they scale in headcount. When nobody owns a feature from the database query to the user interface, it's easy to spend more time negotiating API contracts than simplifying the underlying model."
-      },
       x_post: {
         prompt: "Input draft: Founder memo on why a four-person product team shipping directly to customers outpaces a thirty-person department bogged down by weekly status meetings, quarterly decks, and cross-functional sign-offs.",
         aiText: "Adding more engineers rarely accelerates a software roadmap the way leadership expects. A four-person team shipping directly to customers often outpaces a thirty-person department bogged down by weekly status meetings, quarterly alignment decks, and cross-functional sign-offs.\n\nThe underlying tradeoff is straightforward: every extra layer of coordination slows down decision-making and dilutes ownership. Keeping teams small forces sharper priorities, cuts release cycles from six weeks down to three days, and ensures the people building the product hear customer feedback firsthand.",
         aiDetect: "Source AI draft",
         prosodeTitle: "Prosode (founder memo voice)",
         proModelId: "model: prosode_founder_memo",
-        proBadge: "Tighter · Trained voice",
-        proText: "Adding more engineers is rarely a better idea when it comes to accelerating a software roadmap the way leadership expects. A four-person team shipping directly to customers often outpaces a thirty-person department bogged down by weekly status meetings, quarterly alignment decks, and cross-functional sign-offs.\n\nThe underlying tradeoff is straightforward: every extra layer of coordination slows down decision-making and dilutes ownership. The real benefits come into focus when you keep teams small."
+        proBadge: "100% facts kept · Shorter",
+        proText: "A 4-person team shipping directly to customers will consistently do a better job than a 30-person \"department\" stuck in weekly status meetings and quarterly planning decks. We've internalized this at the macro level, too.\n\nWe've cut our own release cycles from 6 weeks down to 3 days by keeping our teams small and removing the layers of coordination and alignment that slow most organizations down. It's not theater, we actually work like this."
+      },
+      article: {
+        prompt: "Input draft: Engineering post on replacing Redis with SQLite WAL + Litestream: saved $410/mo, dropped p99 latency from 48ms to 6ms, simpler deploys, single-writer ceiling around 1,200 jobs/sec.",
+        aiText: "Many engineering teams default to managed Redis clusters for background workloads without evaluating whether their actual throughput justifies the operational overhead. Recently, we replaced Redis with SQLite running in WAL mode alongside Litestream replication.\n\nThe impact was immediate across both cost and performance. Our monthly infrastructure spend fell by $410/mo, p99 read latency dropped from 48ms down to 6ms, and deployments became noticeably simpler with one fewer managed service to monitor. While SQLite introduces a single-writer ceiling around 1,200 jobs/sec, that capacity remains well above our current workload requirements.",
+        aiDetect: "Source AI draft",
+        prosodeTitle: "Prosode (technical essay voice)",
+        proModelId: "model: prosode_jordan_essays",
+        proBadge: "100% facts kept · Shorter",
+        proText: "We completely rewrote our data layer. We ripped out Redis and replaced it with SQLite in WAL mode plus Litestream replication.\n\nThis change alone reduced our monthly infrastructure spend by $410/mo, improved p99 read latency from 48ms down to 6ms, and made deploys much simpler (one fewer managed service to monitor!). The only real tradeoff here is we hit a single-writer ceiling of ~1,200 jobs/sec, but that's plenty of headroom for our workload."
       },
       announcement: {
-        prompt: "Input draft: Launch note for KestrelDB, a Rust database running OLTP transactions and sub-10ms analytical queries on the same table while removing nightly ETL pipelines and warehouse sync delays.",
+        prompt: "Input draft: Launch note for KestrelDB, a Rust database running OLTP transactions and sub-10ms analytical queries on the same table while removing nightly ETL pipelines and cutting infrastructure maintenance in half.",
         aiText: "Engineering teams should not have to maintain separate transactional and analytical databases just to power live customer dashboards. Today we are launching KestrelDB, a Rust database that runs OLTP transactions and sub-10ms analytical queries on the exact same table.\n\nBy eliminating nightly ETL pipelines and warehouse sync delays, teams can ship live metrics directly from production data while cutting infrastructure maintenance in half.",
         aiDetect: "Source AI draft",
         prosodeTitle: "Prosode (product launch voice)",
         proModelId: "model: prosode_craft_launch",
-        proBadge: "Tighter · Trained voice",
-        proText: "Today we're launching KestrelDB, a new database written in Rust. It's designed for teams who need to run live customer dashboards alongside their application.\n\nUnlike traditional databases, KestrelDB can run both OLTP transactions and analytical queries in sub-10ms on the same table, eliminating nightly ETL pipelines and the delay of syncing data to a warehouse."
+        proBadge: "100% facts kept · Shorter",
+        proText: "Today we are releasing KestrelDB, a Rust database that can run OLTP transactions and sub-10ms analytical queries on the same table.\n\nTeams can now query operational data on demand instead of relying on nightly ETL pipelines to move that data into a separate warehouse. By running both workloads in one engine, you can cut database infrastructure maintenance in half."
       },
       cold_email: {
         prompt: "Input draft: Direct reply to an agency founder running 14 client inboxes asking if they need one mega-prompt. Facts preserved: separate model per client, 30 past replies per voice, ~3 minutes training, $10 per extra voice, Clay or n8n calls model ID, first voice free.",
@@ -2095,7 +2115,7 @@
         aiDetect: "Source AI draft",
         prosodeTitle: "Prosode (direct email voice)",
         proModelId: "model: prosode_email_reply_v2",
-        proBadge: "100% facts kept · Tighter",
+        proBadge: "100% facts kept · Shorter",
         proText: "Hi Marcus,\n\nDo not cram 14 clients into one mega-prompt. Give each client their own voice model so your styles never bleed.\n\nUpload ~30 of your past founder replies, and each model trains in ~3 minutes for $10 per extra voice.\n\nClay or n8n can call the right model ID based on the inbox.\n\nThe first voice is free to test on one client account this week.\n\nBest,\nJordan"
       }
     };
@@ -2232,8 +2252,8 @@
         "- First custom voice: Free + $1 starter credits",
         "- Gen-2 polish retrain: 1 free per voice",
         "- Each additional voice or Gen 3+ retrain: $10 flat (~3 min training)",
-        "- Input tokens: $0.40 / 1M",
-        "- Output tokens: $1.50 / 1M",
+        "- Input tokens: $1.20 / 1M",
+        "- Output tokens: $4.50 / 1M",
         "- Max context window: 32k tokens",
       ].join("\n");
       document.getElementById("agentMarkdownBlock").textContent = md;
@@ -2343,7 +2363,7 @@
       }
     });
 
-    render("article");
+    render("x_post");
     renderDevSnippet("prompt");
     renderAgentMarkdown();
 
@@ -2399,14 +2419,14 @@
             const extraVoices = Math.max(0, Math.floor(Number(input.extra_voices) || 0));
             const inputM = Math.max(0, Number(input.input_tokens_millions) || 0);
             const outputM = Math.max(0, Number(input.output_tokens_millions) || 0);
-            const estimatedUsd = Number((extraVoices * 10 + inputM * 0.4 + outputM * 1.5).toFixed(4));
+            const estimatedUsd = Number((extraVoices * 10 + inputM * 1.2 + outputM * 4.5).toFixed(4));
             const payload = {
               first_voice: "Free + $1 starter credits + 1 free Gen-2 polish retrain",
               extra_voice_usd: 10,
               gen2_polish_retrain: "1 free per voice",
               gen3_plus_retrain_usd: 10,
-              input_per_1m_tokens_usd: 0.40,
-              output_per_1m_tokens_usd: 1.50,
+              input_per_1m_tokens_usd: 1.20,
+              output_per_1m_tokens_usd: 4.50,
               base_model: "Qwen3.5-9B-Base (pure pre-RLHF)",
               training_samples_recommended: "20-200 real emails, posts, or articles",
               training_time: "~3 minutes",

@@ -7,7 +7,7 @@
 - Remote MCP (Streamable HTTP, Browser OAuth 2.1 + PKCE): https://prosode.dev/v1/mcp
 - Claude Code: `claude mcp add --transport http prosode https://prosode.dev/v1/mcp`
 - Codex CLI: `codex mcp add prosode --url https://prosode.dev/v1/mcp`
-- Pricing: 1st custom voice free + $1 credits, free Gen-2 polish retrain, $10 per extra voice, $0.40/1M input and $1.50/1M output tokens.
+- Pricing: 1st custom voice free + $1 credits, free Gen-2 polish retrain, $10 per extra voice, $1.20/1M input and $4.50/1M output tokens.
 
 ## Open-Source Repo Files
 - [README.md](./README.md): Architecture, benchmarks, hosted vs. self-hosted comparison, quickstart.

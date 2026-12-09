@@ -706,7 +706,7 @@ export function buildGuideMarkdown() {
     "- Generation-2 polish retrain: 1 free per voice (included with every voice)",
     "- Additional custom voices & Generation 3+ retrains: $10 flat (~3 min training, zero downtime on retrain)",
     "- Atomic edge revisions (`replacements` only): Free ($0, 0 GPU tokens)",
-    "- Drafting & span re-roll usage: $0.40 / 1M input tokens, $1.50 / 1M output tokens (32k max context window)",
+    "- Drafting & span re-roll usage: $1.20 / 1M input tokens, $4.50 / 1M output tokens (32k max context window)",
     "- Self-host weight export: Talk to us",
   ].join("\n");
 }

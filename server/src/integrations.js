@@ -1,7 +1,8 @@
 /**
  * Prosode External Integrations & Pricing Math (Pure Web APIs)
  *
- *  - Exact micro-dollar pricing ($0.40/1M input, $1.50/1M output, $10/extra voice)
+ *  - Exact micro-dollar pricing ($1.20/1M input, $4.50/1M output, $10/extra voice;
+ *    grandfathered early users created before LEGACY_PRICING_CUTOFF stay on $0.40/$1.50)
  *  - Stripe Checkout + Web Crypto HMAC-SHA256 webhook verification
  *  - Resend transactional emails
  *  - 100% Daytona Cold-GPU training & multi-LoRA inference dispatcher (via ./daytona.js)
@@ -22,13 +23,40 @@ export { deleteSandboxById, pollAndBootstrapTrainingSandbox };
 
 const textEncoder = new TextEncoder();
 
-export function getPricingConfig(env = {}) {
+function parseUtcTimestampMs(ts) {
+  if (!ts) return NaN;
+  const raw = String(ts).trim();
+  if (!raw) return NaN;
+  const iso = raw.includes("T") ? (/[zZ]|[+-]\d{2}:?\d{2}$/.test(raw) ? raw : `${raw}Z`) : `${raw.replace(" ", "T")}Z`;
+  return Date.parse(iso);
+}
+
+export function isGrandfatheredUser(user, env = {}) {
+  const cutoffStr = String(env.LEGACY_PRICING_CUTOFF || "2026-12-09 22:45:00").trim();
+  if (!cutoffStr || !user || !user.created_at) return false;
+  const userMs = parseUtcTimestampMs(user.created_at);
+  const cutoffMs = parseUtcTimestampMs(cutoffStr);
+  if (!Number.isFinite(userMs) || !Number.isFinite(cutoffMs)) return false;
+  return userMs < cutoffMs;
+}
+
+export function getPricingConfig(env = {}, user = null) {
+  const standardInput = Number(env.INPUT_PRICE_PER_M_CENTS || 120);
+  const standardOutput = Number(env.OUTPUT_PRICE_PER_M_CENTS || 450);
+  const legacyInput = Number(env.LEGACY_INPUT_PRICE_PER_M_CENTS || 40);
+  const legacyOutput = Number(env.LEGACY_OUTPUT_PRICE_PER_M_CENTS || 150);
+  const legacy = user ? isGrandfatheredUser(user, env) : false;
+  const extraVoicePriceCents = Number(env.EXTRA_VOICE_PRICE_CENTS || 1000);
   return {
     maxContextTokens: Number(env.MAX_CONTEXT_TOKENS || 32000),
-    inputPricePerMCents: Number(env.INPUT_PRICE_PER_M_CENTS || 40),
-    outputPricePerMCents: Number(env.OUTPUT_PRICE_PER_M_CENTS || 150),
-    extraVoicePriceCents: Number(env.EXTRA_VOICE_PRICE_CENTS || 1000),
-    extraVoicePriceMicros: Number(env.EXTRA_VOICE_PRICE_CENTS || 1000) * 10000,
+    inputPricePerMCents: legacy ? legacyInput : standardInput,
+    outputPricePerMCents: legacy ? legacyOutput : standardOutput,
+    standardInputPricePerMCents: standardInput,
+    standardOutputPricePerMCents: standardOutput,
+    legacyPricing: legacy,
+    pricingTier: legacy ? "legacy" : "standard",
+    extraVoicePriceCents,
+    extraVoicePriceMicros: extraVoicePriceCents * 10000,
     publicBaseUrl: String(env.PUBLIC_BASE_URL || "https://prosode.dev").replace(/\/+$/, ""),
     defaultBaseModel: String(env.DEFAULT_BASE_MODEL || "Qwen/Qwen3.5-9B-Base"),
   };
@@ -46,11 +74,11 @@ export function estimateTokens(text) {
 /**
  * Exact micro-dollar cost calculation (1 USD = 1,000,000 micros; 1 cent = 10,000 micros).
  *
- * At 40 cents / 1M input tokens:  0.4 micros / input token  -> (inputTokens * 40) / 100
- * At 150 cents / 1M output tokens: 1.5 micros / output token -> (outputTokens * 150) / 100
+ * Standard: 120 cents / 1M input ($1.20), 450 cents / 1M output ($4.50).
+ * Legacy grandfathered accounts: 40 cents / 1M input ($0.40), 150 cents / 1M output ($1.50).
  */
-export function calculateCostMicros(inputTokens, outputTokens, env = {}) {
-  const { inputPricePerMCents, outputPricePerMCents } = getPricingConfig(env);
+export function calculateCostMicros(inputTokens, outputTokens, env = {}, user = null) {
+  const { inputPricePerMCents, outputPricePerMCents } = getPricingConfig(env, user);
   const inTok = Math.max(0, Math.floor(Number(inputTokens) || 0));
   const outTok = Math.max(0, Math.floor(Number(outputTokens) || 0));
   return Math.ceil((inTok * inputPricePerMCents + outTok * outputPricePerMCents) / 100);

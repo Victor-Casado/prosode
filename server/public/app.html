@@ -2009,7 +2009,7 @@
             <div class="stat-cell">
               <span class="stat-label">Credit balance</span>
               <span class="stat-val tabular-nums" id="statBalance">$0.00</span>
-              <span class="stat-sub">$0.40 in / $1.50 out per 1M</span>
+              <span class="stat-sub" id="statRateSub">$1.20 in / $4.50 out per 1M</span>
             </div>
             <div class="stat-cell">
               <span class="stat-label">30d usage</span>
@@ -2539,13 +2539,13 @@
             </div>
 
             <div class="card stack">
-              <h2>Standard rates</h2>
+              <h2 id="ratesCardTitle">Standard rates</h2>
               <ul class="price-list">
                 <li><span>First custom voice</span><span class="price-val tabular-nums">Free + $1 credits</span></li>
                 <li><span>Gen-2 polish retrain</span><span class="price-val tabular-nums">1 free per voice</span></li>
                 <li><span>Extra voices &amp; Gen 3+ retrains</span><span class="price-val tabular-nums">$10 flat</span></li>
-                <li><span>Input tokens</span><span class="price-val tabular-nums">$0.40 / 1M</span></li>
-                <li><span>Output tokens</span><span class="price-val tabular-nums">$1.50 / 1M</span></li>
+                <li><span>Input tokens</span><span class="price-val tabular-nums" id="rateInputVal">$1.20 / 1M</span></li>
+                <li><span>Output tokens</span><span class="price-val tabular-nums" id="rateOutputVal">$4.50 / 1M</span></li>
                 <li><span>Max context window</span><span class="price-val tabular-nums">32k tokens</span></li>
                 <li><span>Self-host weights</span><span class="price-val"><a href="mailto:hello@prosode.dev?subject=Prosode%20weight%20export" style="color: var(--accent); text-decoration: none;">Talk to us</a></span></li>
               </ul>
@@ -3758,6 +3758,17 @@
       $("navVoicesCount").textContent = String(state.me.voices_summary?.total || 0);
       $("statFreeVoice").textContent = freeStr;
       $("statBalance").textContent = balStr;
+      if (state.me.pricing) {
+        const inUsd = (Number(state.me.pricing.input_price_per_m_cents || 120) / 100).toFixed(2);
+        const outUsd = (Number(state.me.pricing.output_price_per_m_cents || 450) / 100).toFixed(2);
+        const isLegacy = Boolean(state.me.pricing.legacy_grandfathered);
+        if ($("statRateSub")) {
+          $("statRateSub").textContent = "$" + inUsd + " in / $" + outUsd + " out per 1M" + (isLegacy ? " (Early rate)" : "");
+        }
+        if ($("rateInputVal")) $("rateInputVal").textContent = "$" + inUsd + " / 1M";
+        if ($("rateOutputVal")) $("rateOutputVal").textContent = "$" + outUsd + " / 1M";
+        if ($("ratesCardTitle")) $("ratesCardTitle").textContent = isLegacy ? "Your rates (Early adopter locked)" : "Standard rates";
+      }
       $("statUsage").textContent = (state.me.usage_30d?.requests || 0) + " req";
       $("statUsageCost").textContent = "$" + Number(state.me.usage_30d?.cost_usd || 0).toFixed(4) + " spent";
 

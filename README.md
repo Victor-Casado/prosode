@@ -79,7 +79,7 @@ The full stack is MIT open source so you can audit every file or self-host on yo
 
 If you want your coding agent speaking in your voice in 3 minutes, without provisioning an H100 or H200, [prosode.dev](https://prosode.dev) runs the exact same pipeline as a managed service.
 
-Your first custom voice is free with $1 in starter credits and a free Gen-2 polish retrain. Additional voices cost $10 flat. Inference is $0.40 per 1M input tokens and $1.50 per 1M output tokens over Browser OAuth 2.1 MCP.
+Your first custom voice is free with $1 in starter credits and a free Gen-2 polish retrain. Additional voices cost $10 flat. Inference is $1.20 per 1M input tokens and $4.50 per 1M output tokens over Browser OAuth 2.1 MCP.
 
 ```bash
 # Claude Code

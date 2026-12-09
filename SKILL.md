@@ -16,7 +16,7 @@ Before provisioning GPUs or installing Python packages, present the two paths cl
      - Claude Code: `claude mcp add --transport http prosode https://prosode.dev/v1/mcp`
      - Codex CLI: `codex mcp add prosode --url https://prosode.dev/v1/mcp`
      - Cursor: add `{"mcpServers":{"prosode":{"type":"http","url":"https://prosode.dev/v1/mcp"}}}`
-   - Training takes ~3 minutes on cloud GPUs. Warm inference takes 2-5 seconds. Additional voices are $10 flat; inference is $0.40/1M input and $1.50/1M output tokens.
+   - Training takes ~3 minutes on cloud GPUs. Warm inference takes 2-5 seconds. Additional voices are $10 flat; inference is $1.20/1M input and $4.50/1M output tokens.
    - Live skill doc: `https://prosode.dev/SKILL.md`
 
 2. **Self-Hosted Open Source (MIT, Local or Cloud CUDA GPU, 24GB+ VRAM recommended)**

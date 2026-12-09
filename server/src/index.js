@@ -1357,7 +1357,7 @@ function createServices(env, ctx = null) {
 
     // Real balance guard: block drafting at $0.00 and return clickable $20 top-up link
     const balRow = await env.DB.prepare(
-      `SELECT id, email, stripe_customer_id, credit_balance_micros FROM users WHERE id = ? LIMIT 1`
+      `SELECT id, email, stripe_customer_id, credit_balance_micros, created_at FROM users WHERE id = ? LIMIT 1`
     )
       .bind(auth.user.id)
       .first();
@@ -1478,7 +1478,7 @@ function createServices(env, ctx = null) {
 
     const inputTokens = inferRes.inputTokens > 0 ? inferRes.inputTokens : estimatedInputTokens;
     const outputTokens = inferRes.outputTokens > 0 ? inferRes.outputTokens : estimateTokens(inferRes.text);
-    const costMicros = unlimited ? 0 : calculateCostMicros(inputTokens, outputTokens, env);
+    const costMicros = unlimited ? 0 : calculateCostMicros(inputTokens, outputTokens, env, balRow || auth.user);
     const usageId = generateId("usg");
 
     await env.DB.batch([
@@ -1742,7 +1742,7 @@ function createServices(env, ctx = null) {
 
     // GPU voice-LoRA span or full re-roll: enforce balance guard first
     const balRow = await env.DB.prepare(
-      `SELECT id, email, stripe_customer_id, credit_balance_micros FROM users WHERE id = ? LIMIT 1`
+      `SELECT id, email, stripe_customer_id, credit_balance_micros, created_at FROM users WHERE id = ? LIMIT 1`
     )
       .bind(auth.user.id)
       .first();
@@ -1817,7 +1817,7 @@ function createServices(env, ctx = null) {
 
     const inputTokens = revRes.inputTokens > 0 ? revRes.inputTokens : estimateTokens(cleanDraft);
     const outputTokens = revRes.outputTokens > 0 ? revRes.outputTokens : estimateTokens(revRes.revisedSpan || revRes.text);
-    const costMicros = unlimited ? 0 : calculateCostMicros(inputTokens, outputTokens, env);
+    const costMicros = unlimited ? 0 : calculateCostMicros(inputTokens, outputTokens, env, balRow || auth.user);
     const usageId = generateId("rev");
 
     await env.DB.batch([
@@ -1895,6 +1895,7 @@ function createServices(env, ctx = null) {
       .first();
 
     const unlimited = isUnlimitedUser(env, freshUser || user);
+    const userPricing = getPricingConfig(env, freshUser || user);
     const freeUsed = unlimited ? false : Number(freshUser?.free_voice_used || 0) === 1;
     const balanceMicros = Number(freshUser?.credit_balance_micros || 0);
     return {
@@ -1906,15 +1907,17 @@ function createServices(env, ctx = null) {
       voices_total: Number(counts?.total || 0),
       voices_ready: Number(counts?.ready || 0),
       pricing: {
+        tier: userPricing.pricingTier,
+        legacy_grandfathered: userPricing.legacyPricing,
         first_voice_usd: 0,
         first_retrain_per_voice_usd: 0,
-        extra_voice_usd: pricing.extraVoicePriceCents / 100,
-        extra_retrain_usd: pricing.extraVoicePriceCents / 100,
-        input_per_1m_usd: pricing.inputPricePerMCents / 100,
-        output_per_1m_usd: pricing.outputPricePerMCents / 100,
-        max_context_tokens: pricing.maxContextTokens,
+        extra_voice_usd: userPricing.extraVoicePriceCents / 100,
+        extra_retrain_usd: userPricing.extraVoicePriceCents / 100,
+        input_per_1m_usd: userPricing.inputPricePerMCents / 100,
+        output_per_1m_usd: userPricing.outputPricePerMCents / 100,
+        max_context_tokens: userPricing.maxContextTokens,
       },
-      billing_url: `${pricing.publicBaseUrl}/app`,
+      billing_url: `${userPricing.publicBaseUrl}/app`,
     };
   }
 
@@ -2021,11 +2024,15 @@ function buildLlmsTxt(baseUrl) {
     "- First custom voice fine-tune: Free",
     "- Generation-2 polish retrain: 1 free per voice (included with every voice)",
     "- Each additional voice or Generation 3+ retrain: $10 flat (~3 min training, zero downtime during retrain)",
-    "- Drafting usage: $0.40 / 1M input tokens, $1.50 / 1M output tokens",
+    "- Drafting usage: $1.20 / 1M input tokens, $4.50 / 1M output tokens",
     "- Max context window: 32k tokens",
     "- Weight export for self-hosting: Talk to us",
     "",
-    "## Guides & Technical Blog",
+    "## Guides, Benchmarks & Interactive Tools",
+    `- Empirical Voice & Detector Benchmarks: ${baseUrl}/benchmarks (Raw JSON: ${baseUrl}/benchmarks/data.json)`,
+    `- Free AI Slop & RLHF Stiffness Checker: ${baseUrl}/tools/slop-checker`,
+    `- Prompt Bloat vs. Voice Fine-Tuning Cost Calculator: ${baseUrl}/tools/prompt-vs-finetune-calculator`,
+    `- Documentation: ${baseUrl}/docs`,
     `- Blog Index: ${baseUrl}/blog`,
     `- RSS Feed: ${baseUrl}/blog/rss.xml`,
     `- Complete Documentation & Full Articles: ${baseUrl}/llms-full.txt`,
@@ -2835,6 +2842,7 @@ async function handleFetchRequest(request, env, ctx) {
       ]);
 
       const unlimited = isUnlimitedUser(env, auth.user);
+      const userPricing = getPricingConfig(env, auth.user);
       return jsonResponse({
         ok: true,
         auth_type: auth.authType,
@@ -2846,6 +2854,13 @@ async function handleFetchRequest(request, env, ctx) {
           credit_balance_micros: auth.user.credit_balance_micros,
           credit_balance_usd: unlimited ? "Unlimited" : microsToUsdString(auth.user.credit_balance_micros),
           created_at: auth.user.created_at,
+        },
+        pricing: {
+          tier: userPricing.pricingTier,
+          legacy_grandfathered: userPricing.legacyPricing,
+          input_price_per_m_cents: userPricing.inputPricePerMCents,
+          output_price_per_m_cents: userPricing.outputPricePerMCents,
+          extra_voice_price_cents: userPricing.extraVoicePriceCents,
         },
         voices_summary: {
           total: Number(voiceCounts?.total || 0),
@@ -3376,13 +3391,16 @@ async function handleFetchRequest(request, env, ctx) {
 
     if (pathname === "/sitemap.xml" && method === "GET") {
       const base = getPricingConfig(env).publicBaseUrl;
-      const defaultLastmod = "2026-12-06";
+      const defaultLastmod = "2026-12-09";
       const entries = [
         { path: "/", lastmod: defaultLastmod },
+        { path: "/benchmarks", lastmod: defaultLastmod },
+        { path: "/tools/slop-checker", lastmod: defaultLastmod },
+        { path: "/tools/prompt-vs-finetune-calculator", lastmod: defaultLastmod },
         { path: "/blog", lastmod: defaultLastmod },
         ...BLOG_POSTS.map((p) => ({
           path: `/blog/${p.slug}`,
-          lastmod: p.published_date || defaultLastmod,
+          lastmod: p.updated_date || p.published_date || defaultLastmod,
         })),
         { path: "/docs", lastmod: defaultLastmod },
         { path: "/support", lastmod: defaultLastmod },
@@ -3513,7 +3531,63 @@ async function handleFetchRequest(request, env, ctx) {
     }
 
     if (pathname === "/docs" || pathname === "/docs/") {
+      if (prefersMarkdown(request)) {
+        const pricing = getPricingConfig(env);
+        return new Response(buildLlmsTxt(pricing.publicBaseUrl), {
+          status: 200,
+          headers: {
+            "Content-Type": "text/markdown; charset=utf-8",
+            Vary: "Accept",
+            Link: '</docs>; rel="canonical"',
+            ...CORS_HEADERS,
+          },
+        });
+      }
       const pageUrl = new URL("/docs.html", url.origin);
+      const htmlRes = await env.ASSETS.fetch(new Request(pageUrl.toString(), request));
+      const headers = new Headers(htmlRes.headers);
+      headers.set("Vary", "Accept");
+      headers.set("Link", '</llms.txt>; rel="alternate"; type="text/markdown"');
+      return new Response(htmlRes.body, { status: htmlRes.status, statusText: htmlRes.statusText, headers });
+    }
+
+    if (
+      (pathname === "/benchmarks" || pathname === "/benchmarks/" || pathname === "/benchmarks/index.md") &&
+      method === "GET"
+    ) {
+      const wantMd = pathname === "/benchmarks/index.md" || prefersMarkdown(request);
+      const targetPath = wantMd ? "/benchmarks/index.md" : "/benchmarks/index.html";
+      const assetRes = await env.ASSETS.fetch(new Request(new URL(targetPath, url.origin).toString(), request));
+      const headers = new Headers(assetRes.headers);
+      headers.set("Vary", "Accept");
+      if (wantMd) {
+        headers.set("Content-Type", "text/markdown; charset=utf-8");
+        headers.set("Link", '</benchmarks>; rel="canonical", </benchmarks/data.json>; rel="alternate"; type="application/json"');
+        for (const [k, v] of Object.entries(CORS_HEADERS)) headers.set(k, v);
+      } else {
+        headers.set("Link", '</benchmarks/index.md>; rel="alternate"; type="text/markdown", </benchmarks/data.json>; rel="alternate"; type="application/json"');
+      }
+      return new Response(assetRes.body, { status: assetRes.status, statusText: assetRes.statusText, headers });
+    }
+
+    if (pathname === "/benchmarks/data.json" && method === "GET") {
+      const assetRes = await env.ASSETS.fetch(new Request(new URL("/benchmarks/data.json", url.origin).toString(), request));
+      const headers = new Headers(assetRes.headers);
+      headers.set("Content-Type", "application/json; charset=utf-8");
+      for (const [k, v] of Object.entries(CORS_HEADERS)) headers.set(k, v);
+      return new Response(assetRes.body, { status: assetRes.status, statusText: assetRes.statusText, headers });
+    }
+
+    if (pathname === "/tools/slop-checker" || pathname === "/tools/slop-checker/") {
+      const pageUrl = new URL("/tools/slop-checker/index.html", url.origin);
+      return env.ASSETS.fetch(new Request(pageUrl.toString(), request));
+    }
+
+    if (
+      pathname === "/tools/prompt-vs-finetune-calculator" ||
+      pathname === "/tools/prompt-vs-finetune-calculator/"
+    ) {
+      const pageUrl = new URL("/tools/prompt-vs-finetune-calculator/index.html", url.origin);
       return env.ASSETS.fetch(new Request(pageUrl.toString(), request));
     }
 
