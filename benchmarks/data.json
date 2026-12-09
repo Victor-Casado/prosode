@@ -10,14 +10,16 @@
   },
   "architecture": {
     "base_model": "Qwen/Qwen3.5-9B-Base",
-    "adapter_type": "Private channel-specific LoRA (pure pre-RLHF base weights)",
+    "recipe": "v3_human_faithful_r32_400pre2022_choppy_lossless",
+    "adapter_type": "Private channel-specific LoRA (pure pre-RLHF base weights, r=32, alpha=64, damp_strength=0.0)",
     "training_samples_range": "20-200 real human documents per channel",
     "typical_training_time_sec": 180,
+    "eval_suite_mean_training_time_sec": 264.2,
     "context_window_tokens": 32768,
-    "inference_pipeline": "Fact extraction / bulleted notes + pre-RLHF voice LoRA rendering + K-anchor faithfulness verification"
+    "inference_pipeline": "Fact extraction / choppy notes + pre-RLHF voice LoRA rendering + best-of-K anchor faithfulness verification"
   },
   "blind_detector_panel": {
-    "scope": "4 trained voices across 8 held-out drafts; zero phrase blacklists, zero post-hoc synonym swaps",
+    "scope": "4 trained voices across 8 held-out drafts (v3_human_ab.json + v3_human_cd.json); zero phrase blacklists, zero post-hoc synonym swaps",
     "metrics": [
       {
         "detector": "Imbue Qwen3-4B Detector (avg AI probability)",
@@ -25,7 +27,7 @@
         "direction": "lower_is_more_human",
         "frontier_rlhf_drafts": 88.1,
         "prosode_pre_rlhf_lora": 24.9,
-        "individual_voice_range": "5.6% to 12.4% on best voices"
+        "individual_voice_range": "5.6% to 12.4% on top held-out drafts"
       },
       {
         "detector": "Fast-DetectGPT Curvature",
@@ -44,6 +46,132 @@
       }
     ]
   },
+  "per_voice_breakdown": [
+    {
+      "voice_key": "founder_blunt",
+      "channel_label": "Founder memo",
+      "model_id": "prosode_founder_memo",
+      "source_file": "v3_human_ab.json",
+      "train_blocks": 210,
+      "train_examples": 1030,
+      "train_secs": 275.1,
+      "final_loss": 1.07,
+      "held_out_drafts": 2,
+      "imbue_ai_pct_baseline": 99.6,
+      "imbue_ai_pct_lora": 23.4,
+      "imbue_ai_pct_best_draft": 5.55,
+      "fast_detectgpt_z_baseline": -3.66,
+      "fast_detectgpt_z_lora": -0.22,
+      "binoculars_baseline": 1.209,
+      "binoculars_lora": 0.98,
+      "anchor_recall_pct": 100.0,
+      "copy_4gram_pct": 2.99
+    },
+    {
+      "voice_key": "clear_essay",
+      "channel_label": "Technical essay",
+      "model_id": "prosode_tech_essay",
+      "source_file": "v3_human_ab.json",
+      "train_blocks": 185,
+      "train_examples": 955,
+      "train_secs": 249.1,
+      "final_loss": 0.9067,
+      "held_out_drafts": 2,
+      "imbue_ai_pct_baseline": 99.9,
+      "imbue_ai_pct_lora": 18.9,
+      "imbue_ai_pct_best_draft": 12.41,
+      "fast_detectgpt_z_baseline": -3.74,
+      "fast_detectgpt_z_lora": 0.15,
+      "binoculars_baseline": 1.215,
+      "binoculars_lora": 0.977,
+      "anchor_recall_pct": 100.0,
+      "copy_4gram_pct": 0.91
+    },
+    {
+      "voice_key": "craft_launch",
+      "channel_label": "Product launch",
+      "model_id": "prosode_product_launch",
+      "source_file": "v3_human_cd.json",
+      "train_blocks": 210,
+      "train_examples": 1030,
+      "train_secs": 267.7,
+      "final_loss": 1.0078,
+      "held_out_drafts": 2,
+      "imbue_ai_pct_baseline": 88.2,
+      "imbue_ai_pct_lora": 38.3,
+      "imbue_ai_pct_best_draft": 30.52,
+      "fast_detectgpt_z_baseline": -3.94,
+      "fast_detectgpt_z_lora": -0.65,
+      "binoculars_baseline": 1.202,
+      "binoculars_lora": 0.995,
+      "anchor_recall_pct": 100.0,
+      "copy_4gram_pct": 3.44
+    },
+    {
+      "voice_key": "direct_note",
+      "channel_label": "Direct email",
+      "model_id": "prosode_direct_email",
+      "source_file": "v3_human_cd.json",
+      "train_blocks": 210,
+      "train_examples": 1030,
+      "train_secs": 264.8,
+      "final_loss": 0.9784,
+      "held_out_drafts": 2,
+      "imbue_ai_pct_baseline": 64.6,
+      "imbue_ai_pct_lora": 18.9,
+      "imbue_ai_pct_best_draft": 7.96,
+      "fast_detectgpt_z_baseline": -4.9,
+      "fast_detectgpt_z_lora": -0.87,
+      "binoculars_baseline": 1.269,
+      "binoculars_lora": 0.987,
+      "anchor_recall_pct": 79.2,
+      "copy_4gram_pct": 1.62
+    }
+  ],
+  "verbatim_sample_outputs": [
+    {
+      "id": "small_teams",
+      "voice_key": "founder_blunt",
+      "channel_label": "Founder memo",
+      "source_file": "v3_human_ab.json",
+      "context": "Founder post on why small 4-person engineering teams beat 30-person committees.",
+      "frontier_rlhf_draft": "Adding more engineers rarely accelerates a software roadmap the way leadership expects. A four-person team shipping directly to customers often outpaces a thirty-person department bogged down by weekly status meetings, quarterly alignment decks, and cross-functional sign-offs.\n\nThe underlying tradeoff is straightforward: every extra layer of coordination slows down decision-making and dilutes ownership. Keeping teams small forces sharper priorities, cuts release cycles from six weeks down to three days, and ensures the people building the product hear customer feedback firsthand.",
+      "prosode_pre_rlhf_lora_draft": "A four-person product team can move faster, and be more effective, than a thirty-person department full of people who have to work in sync to get anything done.\n\nImagine having to huddle up once a week to get status, once a quarter to line up alignment with a deck, or needing to get multiple functionaries to sign off on something before it can move forward. That's a lot of coordination, and it's a lot of time before something gets done. And the more that has to go right for something to happen, the less that can happen.\n\nEvery extra layer of coordination is a dilution of ownership and a reduction in power. Great product teams know this, and they take it to the extreme by cutting their release cycles down to just three days, and getting rid of all the unnecessary ceremony. Customers get heard, and their feedback is felt, directly by the people building the software.\n\nLeaders often assume that more experienced engineers can do significantly more than one or two engineers working in isolation. This is almost certainly wrong. In the short term, you may have a point, but in the long term, you're mistaken.",
+      "metrics": {
+        "baseline_imbue_ai_pct": 99.98,
+        "lora_imbue_ai_pct": 5.55,
+        "lora_imbue_p_human_pct": 86.56,
+        "baseline_fast_detectgpt_z": -4.195,
+        "lora_fast_detectgpt_z": -0.088,
+        "baseline_binoculars": 1.2456,
+        "lora_binoculars": 0.9759,
+        "anchor_recall_pct": 100.0,
+        "copy_4gram_pct": 2.01,
+        "zero_hallucination": true
+      }
+    },
+    {
+      "id": "coordination_tax",
+      "voice_key": "clear_essay",
+      "channel_label": "Technical essay",
+      "source_file": "v3_human_ab.json",
+      "context": "Essay excerpt on why features slow down as teams divide ownership across layers.",
+      "frontier_rlhf_draft": "Many growing software companies wonder why features that once took an afternoon suddenly require three sprints and four design reviews. The conventional explanation blames legacy code, yet the deeper culprit is usually how teams divide responsibility as headcount scales.\n\nWhen nobody owns a feature from the database query to the user interface, engineers spend more time negotiating API contracts than simplifying the underlying model. Small teams avoid this trap almost by accident because one person can hold the entire system in their head, spot a two-line fix in twenty minutes, and ship it before a committee finishes scheduling a kickoff meeting.",
+      "prosode_pre_rlhf_lora_draft": "So if the problem isn't legacy code, what is it? The real challenge of engineering at scale is not a single big thing you have to do once, but a pattern that repeats over and over again as the company grows.\n\nThe first step in the pattern is when a team splits its responsibility for some part of the system into two separate groups. At the moment they do this, they have to decide how those two groups will negotiate changes to the interface between them. If they choose to do this by having engineers spend a lot of time negotiating API contracts, then as long as that becomes the norm, things will go badly from this point on.\n\nA group of two or three people doesn't need complicated mechanisms to make sure they're paying attention to every line of code. When all you own is two lines of code, you can fix it if it breaks in twenty minutes. You don't need to ship something before a committee schedules a meeting to discuss changes to it; there's no committee. But as soon as no single person owns something, the amount of time spent thinking about it increases exponentially. Instead of twenty minutes, you're now spending hours negotiating contracts about it.",
+      "metrics": {
+        "baseline_imbue_ai_pct": 99.97,
+        "lora_imbue_ai_pct": 12.41,
+        "lora_imbue_p_human_pct": 72.67,
+        "baseline_fast_detectgpt_z": -3.967,
+        "lora_fast_detectgpt_z": 0.504,
+        "baseline_binoculars": 1.2277,
+        "lora_binoculars": 0.9534,
+        "anchor_recall_pct": 100.0,
+        "copy_4gram_pct": 0.47,
+        "zero_hallucination": true
+      }
+    }
+  ],
   "live_pangram_4_1_checks": [
     {
       "sample": "204-word technical essay",
@@ -56,6 +184,69 @@
       "human_score_pct": 83
     }
   ],
+  "dpo_vs_pure_sft_ablation": {
+    "source_file": "exp_faithfulness_dpo_v3.json",
+    "base_model": "Qwen/Qwen3.5-9B-Base",
+    "voice": "clear_essay",
+    "held_out_prompts": 10,
+    "mined_dpo_pairs": 56,
+    "best_of_6_winners": [
+      {
+        "arm": "control_pure_sft",
+        "anchor_recall_pct": 92.34,
+        "zero_hallucination_pct": 80.0,
+        "fast_detectgpt_z": -0.141,
+        "fdgpt_in_human_zone_pct": 70.0,
+        "binoculars_ratio": 0.9621,
+        "copy_4gram_pct": 2.64
+      },
+      {
+        "arm": "dpo_beta030",
+        "anchor_recall_pct": 92.02,
+        "zero_hallucination_pct": 80.0,
+        "fast_detectgpt_z": -0.676,
+        "fdgpt_in_human_zone_pct": 50.0,
+        "binoculars_ratio": 0.9914,
+        "copy_4gram_pct": 2.76
+      },
+      {
+        "arm": "dpo_beta050",
+        "anchor_recall_pct": 93.02,
+        "zero_hallucination_pct": 60.0,
+        "fast_detectgpt_z": -0.56,
+        "fdgpt_in_human_zone_pct": 70.0,
+        "binoculars_ratio": 0.9933,
+        "copy_4gram_pct": 3.56
+      },
+      {
+        "arm": "rest_em_sft",
+        "anchor_recall_pct": 90.12,
+        "zero_hallucination_pct": 90.0,
+        "fast_detectgpt_z": -0.44,
+        "fdgpt_in_human_zone_pct": 60.0,
+        "binoculars_ratio": 0.9796,
+        "copy_4gram_pct": 3.54
+      }
+    ]
+  },
+  "production_retrain_audit": {
+    "source_file": "retrain_opener_weighted_showcase.md",
+    "voices_audited": 6,
+    "train_secs_min": 144.5,
+    "train_secs_max": 243.8,
+    "warm_mcp_latency_ms_min": 8399,
+    "warm_mcp_latency_ms_max": 16478,
+    "voices_perfect_anchor_recall": "5/6",
+    "zero_hallucination_pass_rate": "6/6",
+    "sentence_1_slop_pass_rate": "6/6",
+    "short_email_edge_case": {
+      "voice_slug": "prosode_email_reply_v2",
+      "clean_samples": 87,
+      "dropped_short_samples": 8,
+      "anchor_recall_pct": 42.9,
+      "notes": "Short conversational replies with dense multi-fact bullet lists remain a known edge case."
+    }
+  },
   "slop_and_faithfulness_audit": {
     "slop_benchmark_tool": "sam-paech/slop-score",
     "marketing_benchmark_cases": 10,
@@ -93,13 +284,22 @@
       },
       {
         "metric": "Average anchor recall",
-        "recall_pct": 95.0
+        "recall_pct": 95.0,
+        "exact_4voice_mean_pct": 94.8
       },
       {
         "metric": "4-gram overlap against starting draft",
         "overlap_pct": 2.2,
+        "exact_4voice_mean_pct": 2.24,
         "interpretation": "Fresh sentence construction rather than shallow paraphrasing"
       }
     ]
-  }
+  },
+  "known_limitations": [
+    "Very short 1-sentence replies leave too little runway for voice cadence and can drop dense named anchors (observed on direct_note at 79.2% anchor recall and prosode_email_reply_v2 at 42.9% under heavy multi-fact prompts).",
+    "Mixed-channel training sets dilute distinct channel rhythms; email replies, social posts, and long-form essays should each get an isolated adapter.",
+    "Corpora below 20 clean human samples risk narrow phrasing and repetitive sentence openings after Cleanroom quarantine removes short, duplicate, or AI-slop entries.",
+    "Warm GPU inference with K-candidate verification takes 8.4s to 16.5s over MCP, and cold serverless GPU boots add startup wait compared to hosted chat endpoints.",
+    "Pre-RLHF 9B base adapters specialize in lexical rhythm and phrasing rather than complex reasoning, multi-step planning, or factual research, which should stay with a frontier model upstream."
+  ]
 }
