@@ -277,6 +277,114 @@ export async function handleOAuthRegister(request, env) {
   };
 }
 
+function isValidCimdClientId(rawId) {
+  if (typeof rawId !== "string" || rawId.length > 512) return false;
+  let parsed;
+  try {
+    parsed = new URL(rawId);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "https:") return false;
+  if (!parsed.pathname || parsed.pathname === "/") return false;
+  if (parsed.username || parsed.password || parsed.hash) return false;
+  const host = parsed.hostname.toLowerCase();
+  if (
+    !host ||
+    host === "localhost" ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    /^\d{1,3}(\.\d{1,3}){3}$/.test(host) ||
+    host.includes(":")
+  ) {
+    return false;
+  }
+  return true;
+}
+
+async function fetchAndCacheCimdClient(env, clientId) {
+  if (!isValidCimdClientId(clientId)) return null;
+  let resp;
+  try {
+    resp = await fetch(clientId, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      redirect: "follow",
+    });
+  } catch {
+    return null;
+  }
+  if (!resp || !resp.ok) return null;
+  let rawText = "";
+  try {
+    rawText = await resp.text();
+  } catch {
+    return null;
+  }
+  if (!rawText || rawText.length > 65536) return null;
+  let doc;
+  try {
+    doc = JSON.parse(rawText);
+  } catch {
+    return null;
+  }
+  if (!doc || typeof doc !== "object" || doc.client_id !== clientId) return null;
+  const rawUris = doc.redirect_uris;
+  if (!Array.isArray(rawUris) || rawUris.length === 0 || rawUris.length > 20) return null;
+  const redirectUris = [];
+  for (const u of rawUris) {
+    if (!isValidRedirectUri(u)) return null;
+    redirectUris.push(u.trim());
+  }
+  const clientName = String(doc.client_name || new URL(clientId).hostname).trim().slice(0, 120) || "MCP Client";
+  const supportedGrants = new Set(["authorization_code", "refresh_token"]);
+  const grantTypes =
+    Array.isArray(doc.grant_types) && doc.grant_types.length > 0
+      ? [...new Set(doc.grant_types.filter((g) => supportedGrants.has(String(g))))]
+      : ["authorization_code", "refresh_token"];
+  if (grantTypes.length === 0) grantTypes.push("authorization_code");
+  const responseTypes = ["code"];
+  const authMethod = doc.token_endpoint_auth_method === "client_secret_post" ? "client_secret_post" : "none";
+  const scope = normalizeRequestedScope(doc.scope);
+
+  try {
+    await env.DB.prepare(
+      `INSERT INTO oauth_clients
+         (client_id, client_name, redirect_uris_json, grant_types_json, response_types_json, token_endpoint_auth_method, scope)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(client_id) DO UPDATE SET
+         client_name = excluded.client_name,
+         redirect_uris_json = excluded.redirect_uris_json,
+         grant_types_json = excluded.grant_types_json,
+         response_types_json = excluded.response_types_json,
+         scope = excluded.scope`
+    )
+      .bind(
+        clientId,
+        clientName,
+        JSON.stringify(redirectUris),
+        JSON.stringify(grantTypes),
+        JSON.stringify(responseTypes),
+        authMethod,
+        scope
+      )
+      .run();
+  } catch {
+    // non-fatal if cache insert races
+  }
+
+  return {
+    client_id: clientId,
+    client_name: clientName,
+    redirect_uris: redirectUris,
+    grant_types: grantTypes,
+    response_types: responseTypes,
+    token_endpoint_auth_method: authMethod,
+    scope,
+    created_at: new Date().toISOString(),
+  };
+}
+
 export async function getOAuthClient(env, clientId) {
   const id = String(clientId || "").trim();
   if (!id) return null;
@@ -289,17 +397,22 @@ export async function getOAuthClient(env, clientId) {
   )
     .bind(id)
     .first();
-  if (!row) return null;
-  return {
-    client_id: row.client_id,
-    client_name: row.client_name,
-    redirect_uris: safeParseArray(row.redirect_uris_json),
-    grant_types: safeParseArray(row.grant_types_json),
-    response_types: safeParseArray(row.response_types_json),
-    token_endpoint_auth_method: row.token_endpoint_auth_method || "none",
-    scope: row.scope || DEFAULT_OAUTH_SCOPE,
-    created_at: row.created_at,
-  };
+  if (row) {
+    return {
+      client_id: row.client_id,
+      client_name: row.client_name,
+      redirect_uris: safeParseArray(row.redirect_uris_json),
+      grant_types: safeParseArray(row.grant_types_json),
+      response_types: safeParseArray(row.response_types_json),
+      token_endpoint_auth_method: row.token_endpoint_auth_method || "none",
+      scope: row.scope || DEFAULT_OAUTH_SCOPE,
+      created_at: row.created_at,
+    };
+  }
+  if (id.startsWith("https://")) {
+    return fetchAndCacheCimdClient(env, id);
+  }
+  return null;
 }
 
 export async function validateAuthorizeParams(params, env) {
