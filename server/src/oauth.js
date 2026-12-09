@@ -421,9 +421,9 @@ export async function validateAuthorizeParams(params, env) {
   const redirectUri = String(params.redirect_uri || "").trim();
   const codeChallenge = String(params.code_challenge || "").trim();
   const codeChallengeMethod = String(params.code_challenge_method || "").trim();
-  const state = params.state != null ? String(params.state).slice(0, 512) : "";
+  const state = params.state != null ? String(params.state).slice(0, 8192) : "";
   const scope = normalizeRequestedScope(params.scope);
-  const resource = params.resource ? String(params.resource).trim().slice(0, 512) : null;
+  const resource = params.resource ? String(params.resource).trim().slice(0, 2048) : null;
 
   if (responseType !== "code") {
     return {
