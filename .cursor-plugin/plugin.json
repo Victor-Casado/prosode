@@ -1,0 +1,22 @@
+{
+  "name": "prosode",
+  "displayName": "Prosode",
+  "version": "0.4.0",
+  "description": "Create private writing-voice models trained on 20-200 real writing samples, and draft or revise text in your own voice.",
+  "author": {
+    "name": "Jordan Gibbs (Thalient Labs Inc.)",
+    "email": "hello@prosode.dev"
+  },
+  "license": "MIT",
+  "keywords": [
+    "mcp",
+    "writing-style",
+    "voice",
+    "lora",
+    "communication",
+    "skills"
+  ],
+  "logo": "assets/logo.svg",
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json"
+}
