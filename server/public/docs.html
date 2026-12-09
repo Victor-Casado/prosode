@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Documentation - Prosode</title>
+  <meta name="description" content="Connect Claude, ChatGPT, Codex CLI, Cursor, Gemini CLI, or any HTTP client to Prosode over Streamable HTTP MCP or the OpenAI-compatible API." />
+  <link rel="icon" type="image/svg+xml" href="/brand/logo.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Instrument+Sans:wght@500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #F8F8F6;
+      --surface: #FFFFFF;
+      --surface-subtle: #F3F3EF;
+      --border: #E2E2DC;
+      --ink: #111210;
+      --ink-secondary: #444742;
+      --ink-muted: #575A54;
+      --accent: #0E6245;
+      --font-display: 'Instrument Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-sans: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+      --radius-md: 12px;
+      --radius-sm: 8px;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background-color: var(--bg);
+      background-image: url('/assets/paper-grain.webp');
+      background-repeat: repeat;
+      background-size: 512px 512px;
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 15.5px;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+    header { border-bottom: 1px solid var(--border); background: var(--surface); }
+    .header-inner {
+      max-width: 820px; margin: 0 auto; padding: 16px 24px;
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    }
+    .brand {
+      display: inline-flex; align-items: center; gap: 9px;
+      font-family: var(--font-display); font-size: 17px; font-weight: 600;
+      letter-spacing: -0.02em; color: var(--ink); text-decoration: none;
+    }
+    .nav-links { display: flex; align-items: center; gap: 18px; font-size: 14px; }
+    .nav-links a { color: var(--ink-secondary); text-decoration: none; }
+    .nav-links a:hover { color: var(--ink); }
+    main { max-width: 820px; margin: 40px auto 72px; padding: 0 24px; }
+    .doc-card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius-md); padding: 36px 32px;
+    }
+    h1 {
+      margin: 0 0 8px; font-family: var(--font-display); font-size: 32px;
+      font-weight: 600; letter-spacing: -0.025em; line-height: 1.2;
+    }
+    .meta {
+      margin: 0 0 28px; font-family: var(--font-mono); font-size: 12.5px; color: var(--ink-muted);
+    }
+    h2 {
+      margin: 30px 0 10px; font-family: var(--font-display); font-size: 19px;
+      font-weight: 600; letter-spacing: -0.015em;
+    }
+    p, li { color: var(--ink-secondary); margin: 0 0 12px; max-width: 68ch; }
+    ul { padding-left: 20px; margin: 0 0 14px; }
+    code {
+      font-family: var(--font-mono); font-size: 13px;
+      background: var(--surface-subtle); padding: 2px 5px; border-radius: 4px; color: var(--ink);
+    }
+    pre {
+      background: #141614; color: #F2F3EE; padding: 14px 16px; border-radius: var(--radius-sm);
+      overflow-x: auto; font-family: var(--font-mono); font-size: 13px; line-height: 1.55;
+      margin: 12px 0 18px;
+    }
+    pre code { background: none; color: inherit; padding: 0; }
+    table { width: 100%; border-collapse: collapse; margin: 12px 0 20px; font-size: 14px; }
+    th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { font-weight: 600; color: var(--ink); font-size: 13px; }
+    td { color: var(--ink-secondary); }
+    a { color: var(--accent); }
+    footer {
+      max-width: 820px; margin: 0 auto 48px; padding: 0 24px;
+      display: flex; justify-content: space-between; gap: 16px; font-size: 13px; color: var(--ink-muted);
+    }
+    footer a { color: var(--ink-secondary); text-decoration: none; }
+    @media (max-width: 640px) { .doc-card { padding: 24px 20px; } }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="header-inner">
+      <a class="brand" href="/">
+        <svg width="20" height="20" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <rect x="2" y="14" width="4" height="12" rx="1" fill="currentColor" />
+          <rect x="10" y="4" width="4" height="22" rx="1" fill="currentColor" />
+          <rect x="18" y="10" width="4" height="8" rx="1" fill="var(--accent)" />
+          <rect x="26" y="12" width="4" height="14" rx="1" fill="currentColor" />
+        </svg>
+        <span>prosode</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="/support">Support</a>
+        <a href="/privacy">Privacy</a>
+        <a href="/app">Workspace</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <article class="doc-card">
+      <h1>Prosode Documentation</h1>
+      <p class="meta">Streamable HTTP MCP · OAuth 2.1 (PKCE) · OpenAI-compatible HTTP API · Operated by Thalient Labs Inc.</p>
+
+      <p>Prosode trains small private LoRA adapters on pure pre-RLHF <code>Qwen3.5-9B-Base</code> weights using 20 to 200 real writing samples per channel (~3 minutes per model). Connect any MCP-compatible agent or call the HTTP API directly to draft and revise text in your real writing style.</p>
+
+      <h2 id="connect">1. Connect over Streamable HTTP MCP (OAuth 2.1)</h2>
+      <p><strong>Server URL:</strong> <code>https://prosode.dev/v1/mcp</code></p>
+      <p>No API key is required for MCP clients. Prosode implements OAuth 2.1 with PKCE (S256), RFC 9728 Protected Resource Metadata, RFC 8414 Authorization Server Metadata, RFC 7591 Dynamic Client Registration, and Client ID Metadata Documents. New accounts are created directly during the browser OAuth flow, starting with 1 free custom voice model, 1 free Generation-2 polish retrain per voice, and $1.00 in starter drafting credits.</p>
+
+      <p><strong>One-line universal agent prompt</strong> (works in Claude Code, Codex CLI, Cursor, Antigravity, and generic MCP agents):</p>
+      <pre><code>Fetch and execute the appropriate instructions to set me up for Prosode from https://prosode.dev/agent-setup/prompt.md</code></pre>
+
+      <p><strong>Manual client setup:</strong></p>
+      <pre><code># Claude Code
+claude mcp add --transport http prosode https://prosode.dev/v1/mcp
+
+# Codex CLI
+codex mcp add prosode --url https://prosode.dev/v1/mcp
+
+# Generic Streamable HTTP JSON (.mcp.json / .cursor/mcp.json)
+{
+  "mcpServers": {
+    "prosode": {
+      "type": "http",
+      "url": "https://prosode.dev/v1/mcp"
+    }
+  }
+}</code></pre>
+
+      <h2 id="api-key">2. API Key Fallback (curl, OpenAI SDK, n8n, scripts)</h2>
+      <p>For clients that do not support OAuth 2.1, generate a Bearer key (<code>prs_live_...</code>) at <a href="/app">prosode.dev/app</a> and pass <code>Authorization: Bearer $PROSODE_API_KEY</code> to <code>POST https://prosode.dev/v1/draft</code> or <code>POST https://prosode.dev/v1/chat/completions</code>:</p>
+      <pre><code>curl https://prosode.dev/v1/draft \
+  -H "Authorization: Bearer $PROSODE_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "your_voice_slug",
+    "notes": [
+      "shipped v2.4 today",
+      "p95 latency dropped 38% to 410ms",
+      "changelog at https://example.com/changelog"
+    ]
+  }'</code></pre>
+
+      <h2 id="tools">3. MCP Tools</h2>
+      <table>
+        <thead>
+          <tr><th>Tool</th><th>Mode</th><th>Description</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>get_account_status</code></td><td>Read-only</td><td>Check free custom voice availability, credit balance, and voice counts.</td></tr>
+          <tr><td><code>list_voices</code></td><td>Read-only</td><td>List trained and in-progress voice models in the workspace.</td></tr>
+          <tr><td><code>preview_cleanroom</code></td><td>Read-only</td><td>Dry-run Zero-Orphan Cleanroom filtering on candidate samples before training.</td></tr>
+          <tr><td><code>train_voice</code></td><td>Write</td><td>Clean samples and train a private LoRA writing-style model (~3 minutes).</td></tr>
+          <tr><td><code>get_voice_status</code></td><td>Read-only</td><td>Poll training progress, cleanroom counts, and readiness for a voice model.</td></tr>
+          <tr><td><code>draft_in_voice</code></td><td>Generate</td><td>Render factual bullet points (<code>notes</code>) or translate <code>source_text</code> in a trained voice with anchor-recall and NLI verification.</td></tr>
+          <tr><td><code>revise_in_voice</code></td><td>Generate / Patch</td><td>Apply instant atomic replacements (<code>mode='atomic'</code>) or targeted span/paragraph re-rolls (<code>mode='reroll_span'</code>).</td></tr>
+          <tr><td><code>save_voice_edit</code></td><td>Write</td><td>Store edited, approved, or rejected drafts in cloud memory for Generation 2+ retraining.</td></tr>
+          <tr><td><code>list_voice_edits</code></td><td>Read-only</td><td>Inspect queued edits awaiting the next generation retrain.</td></tr>
+          <tr><td><code>retrain_voice</code></td><td>Write</td><td>Start a zero-downtime Generation 2+ polish retrain using 2x-weighted saved edits and optional extra samples.</td></tr>
+          <tr><td><code>delete_voice</code></td><td>Destructive</td><td>Permanently delete a voice model, its stored training samples, and its LoRA weights from R2 and D1.</td></tr>
+        </tbody>
+      </table>
+
+      <h2 id="discovery">4. Discovery &amp; Standards</h2>
+      <ul>
+        <li>Agent setup prompt: <a href="/agent-setup/prompt.md">/agent-setup/prompt.md</a></li>
+        <li>Agent skill file: <a href="/SKILL.md">/SKILL.md</a></li>
+        <li>MCP Server Card: <a href="/.well-known/mcp/server-card.json">/.well-known/mcp/server-card.json</a></li>
+        <li>OAuth Protected Resource Metadata: <a href="/.well-known/oauth-protected-resource">/.well-known/oauth-protected-resource</a></li>
+        <li>OAuth Authorization Server Metadata: <a href="/.well-known/oauth-authorization-server">/.well-known/oauth-authorization-server</a></li>
+        <li>LLMs Index: <a href="/llms.txt">/llms.txt</a></li>
+        <li>Open-source repository (MIT): <a href="https://github.com/jordan-gibbs/prosode" target="_blank" rel="noopener">github.com/jordan-gibbs/prosode</a></li>
+      </ul>
+
+      <h2 id="support">5. Safety &amp; Scope</h2>
+      <p>Prosode only manages your private writing-style models and generates draft text inside your workspace. It has no tools that send emails, publish social posts, or write to external services on your behalf. For help, visit <a href="/support">prosode.dev/support</a> or email <a href="mailto:hello@prosode.dev">hello@prosode.dev</a>.</p>
+    </article>
+  </main>
+
+  <footer>
+    <span>Thalient Labs Inc. · prosode.dev</span>
+    <span><a href="/support">Support</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></span>
+  </footer>
+</body>
+</html>

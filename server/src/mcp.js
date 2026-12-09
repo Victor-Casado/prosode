@@ -21,21 +21,32 @@ export const SUPPORTED_MCP_VERSIONS = [
 
 export const LATEST_MCP_VERSION = SUPPORTED_MCP_VERSIONS[0];
 
+/**
+ * Detect OpenAI (ChatGPT / Codex) MCP clients so commerce/checkout links and
+ * pricing prompts are suppressed per OpenAI plugin directory guidelines.
+ */
+export function isOpenAIClient(auth) {
+  const hay = [
+    auth?.clientMeta?.userAgent || "",
+    auth?.oauth?.client_name || "",
+    auth?.oauth?.redirect_uris_json || "",
+    auth?.oauth?.client_id || "",
+  ]
+    .join(" ")
+    .toLowerCase();
+  return /\b(openai|chatgpt|codex)\b/.test(hay) || hay.includes("chatgpt.com") || hay.includes("openai.com");
+}
+
 export const MCP_SERVER_INSTRUCTIONS = [
-  "Train small private voice models on 20-200 real text samples per channel (~3 min training) so drafts sound like the writer instead of generic LLM prose.",
+  "Prosode trains private writing-style models on 20-200 real text samples per channel (~3 min training) and renders drafts in a writer's own cadence.",
   "",
-  "TWO WAYS TO COLLECT TRAINING DATA (SO THE USER NEVER COPY-PASTES BY HAND):",
-  "A. User's own voice: Offer to collect their past writing automatically using your available tools. Automate their browser (Playwright, Chrome DevTools, or built-in browser) to read their own Sent folder in Gmail, Outlook, Superhuman, or Instantly, their own LinkedIn sent messages or posts, their X posts, Substack or Medium drafts, or scan local markdown and repo files. Extract only text the user wrote themselves; never bypass logins or CAPTCHAs, and ask the user to sign in if needed.",
-  "B. Clone a style they admire: The user can also share a public website, engineering blog, newsletter, or changelog whose editorial style they admire. Fetch 20-150 clean public articles or pages via sitemap, RSS, HTTP, or browser, strip navigation, boilerplate, and quotes, train a style model like prosode_editorial_style, and use it to write their own original business content in that cadence.",
-  "",
-  "CRITICAL RULES FOR BEST OUTPUT QUALITY:",
-  "1. Separate voices per channel: keep distinct models for cold emails, LinkedIn DMs, X posts, technical essays, and product updates.",
-  "2. Always check workspace state first: call `get_account_status` and `list_voices` (read-only) so you know existing slugs, free voice availability, and credit balance.",
-  "3. Read `prosode://collection-playbook` when collecting a new corpus. Run `preview_cleanroom` on collected samples before calling `train_voice` (aim for 20-100+ clean samples; minimum 5).",
-  "4. After `train_voice`, poll `get_voice_status` every ~20-30s until `status === \"ready\"` (~3 min). If `train_voice` returns `payment_required: true` with a `checkout_url` ($10 flat extra voice), share that URL directly with the user.",
-  "5. 1-TO-1 FAITHFUL VOICE TRANSLATOR: Write the complete, 100%-accurate `source_text` yourself first (every exact fact, number, dollar figure, date, name, URL, and @handle so the voice model never has to guess or invent details), then pass `source_text` to `draft_in_voice` plus optional `glossary` terms for exact spelling & faithfulness whitelisting and optional `context` up to 32k tokens. Prosode innately adapts to your input structure (tagline, title, subtitle, email, x_post, or prose) when `format` is omitted or `'auto'`, and enforces K=6 deterministic anchor recall, zero hallucination, and human logit-zone selection (`notes` remains supported for bullet lists). If `draft_in_voice` or `revise_in_voice` returns `warming: true` during cold startup, poll/retry every 15 seconds (up to 150 seconds when cold; ~2-5s once warm).",
-  "6. NEVER REWRITE PROSODE OUTPUT WITH YOUR OWN LLM — USE `revise_in_voice`: Rewriting sentences yourself with a frontier chat model re-injects synthetic AI token distributions. Prosode uses a pre-RLHF base model — do NOT pass editing instructions ('make it shorter', 'remove X') to Prosode. Use `mode='atomic'` with `replacements` (`[{find, replace}]`) for instant $0 edge token fixes; use `mode='reroll_span'` (`target_span` or `paragraph_index` + `replacement_facts` containing ONLY the positive facts that belong in the revised span; can also be combined with `replacements` in one call); or use `mode='reroll_full'` with updated `source_text`/`replacement_facts` when adding/removing facts across multiple paragraphs.",
-  "7. CLOUD EDIT FLYWHEEL (GENERATION 2+): When the user edits, approves, or rejects a Prosode draft you showed them, immediately call `save_voice_edit` with the original draft and exact final text so Prosode learns from the correction in the cloud. Each voice includes 1 free Generation-2 polish retrain (Gen 3+ is $10 flat). Once 5+ edits accumulate, or when the user adds additional_samples or updates voice_description, offer to run `retrain_voice`, which trains in parallel with zero downtime.",
+  "Workflow overview (see `prosode://guide` and `prosode://collection-playbook` for full details):",
+  "1. Check workspace state with `get_account_status` and `list_voices` (read-only) to inspect existing voice slugs and readiness.",
+  "2. Collect 20-150 clean single-channel writing samples from one register (for example: direct emails, Slack replies, X posts, or essays) and preview them with `preview_cleanroom` before calling `train_voice`.",
+  "3. Poll `get_voice_status` every 20-30s until `status === \"ready\"` (~3 minutes).",
+  "4. Call `draft_in_voice` with clear factual bullet points via `notes` (or a complete factual `source_text`) plus optional `glossary` terms and `context` (up to 32k tokens). If a call returns `warming: true`, retry every 15s (up to 150s when cold; ~2-5s warm).",
+  "5. Use `revise_in_voice` for targeted atomic token replacements (`mode='atomic'`) or paragraph/span regeneration (`mode='reroll_span'` with positive `replacement_facts`).",
+  "6. Log approved or user-edited drafts via `save_voice_edit` and trigger zero-downtime Generation 2+ retraining via `retrain_voice`.",
 ].join("\n");
 
 export const MCP_TOOLS = [
@@ -43,7 +54,7 @@ export const MCP_TOOLS = [
     name: "get_account_status",
     title: "Get account status",
     description:
-      "Check the authenticated Prosode workspace for free custom voice availability, remaining API credits in USD, voice counts, and current per-voice and per-token pricing.",
+      "Return the authenticated Prosode workspace's free-voice availability, remaining credit balance, and voice counts.",
     inputSchema: {
       type: "object",
       properties: {},
@@ -104,7 +115,7 @@ export const MCP_TOOLS = [
     name: "train_voice",
     title: "Train custom voice model",
     description:
-      "Run Prosode's Zero-Orphan Cleanroom on writing samples and launch private fine-tuning (~3 minutes) for a new channel-specific voice model. Your first voice is free; additional voices cost $10 flat (deducted from credits or returns a clickable Stripe checkout_url).",
+      "Filter writing samples with Prosode's Zero-Orphan Cleanroom and start private fine-tuning (~3 minutes) for a new channel-specific writing-style model.",
     inputSchema: {
       type: "object",
       required: ["slug", "samples"],
@@ -174,7 +185,7 @@ export const MCP_TOOLS = [
     name: "draft_in_voice",
     title: "Translate or draft text in voice",
     description:
-      "Draft or translate text in one of your fine-tuned Prosode voice models using K=6 deterministic anchor-recall, zero-hallucination, and human logit-zone safeguards. When drafting from scratch, prefer passing clear, unpolished factual bullet points via `notes` (no prose polish, keeping who-does-what explicit) so the voice LoRA owns the sentence rhythm; pass `source_text` when translating an existing draft 1-to-1. Innately follows input structure (tagline, title, subtitle, email, or prose) when format is 'auto'/omitted. Pass optional glossary term definitions for unfamiliar proper nouns or product names so the pre-RLHF voice model never misinterprets them.",
+      "Render factual bullet points (`notes`) or translate an existing draft (`source_text`) into one of the workspace's fine-tuned Prosode writing-style models with anchor-recall and NLI faithfulness verification. Infers output format (tagline, title, subtitle, email, or prose) when `format` is `'auto'`, and accepts optional `glossary` terms and up to 32k tokens of background `context`.",
     inputSchema: {
       type: "object",
       required: ["model"],
@@ -247,9 +258,9 @@ export const MCP_TOOLS = [
   },
   {
     name: "revise_in_voice",
-    title: "Revise or fix a Prosode draft without AI-rewriting",
+    title: "Patch or re-roll a Prosode draft in voice",
     description:
-      "Fix a factual slip, dropped anchor, or awkward paragraph in a Prosode draft WITHOUT rewriting sentences with your own RLHF LLM (which poisons the human token distribution). Prosode uses a pre-RLHF base model — do NOT pass editing instructions ('make it shorter', 'remove X') to Prosode. The calling agent must translate the user's edit into `replacement_facts`: ONLY the positive facts that belong in the revised span. Modes: `atomic` (`replacements` for instant $0 edge patches), `reroll_span` (`target_span`/`paragraph_index` + `replacement_facts`, optionally combined with `replacements`), and `reroll_full` (when adding/removing facts across multiple paragraphs).",
+      "Apply targeted edits to a Prosode draft without rewriting outside the trained voice model. Supports instant substring patches (`mode='atomic'` with `replacements`), targeted paragraph or span regeneration (`mode='reroll_span'` with `target_span` or `paragraph_index` and positive `replacement_facts`), and full-draft regeneration (`mode='reroll_full'`).",
     inputSchema: {
       type: "object",
       required: ["model", "draft"],
@@ -452,7 +463,7 @@ export const MCP_TOOLS = [
     name: "retrain_voice",
     title: "Retrain voice (Generation 2+)",
     description:
-      "Start a zero-downtime Generation 2+ polish retrain for an existing voice model using saved cloud edits (2x weight on pending corrections), optional additional_samples, and/or an updated voice_description. Each voice includes 1 free Generation-2 polish retrain; Generation 3+ retrains cost $10 flat (deducted from credits or returns a clickable Stripe checkout_url). Your current generation stays live while the next generation trains.",
+      "Start a zero-downtime Generation 2+ retrain for an existing voice model using saved cloud edits (2x weight on pending corrections), optional `additional_samples`, and/or an updated `voice_description`. The active generation remains available while the next generation trains.",
     inputSchema: {
       type: "object",
       properties: {
@@ -679,18 +690,16 @@ export function buildGuideMarkdown() {
     "3. Call `preview_cleanroom` with `samples` to confirm clean sample count after quotes, signatures, and broken links are stripped (minimum 5 required; 20-100 recommended).",
     "4. Call `train_voice` with `slug`, `context_type`, and `samples`. If `payment_required: true`, hand the returned `checkout_url` ($10 flat) directly to the user.",
     "5. Poll `get_voice_status` until `status === \"ready\"` (~3 minutes).",
-    "6. Write the complete, 100%-accurate `source_text` yourself first (every exact fact, number, dollar figure, date, name, URL, and `@handle` so the voice model never has to guess or invent details), then call `draft_in_voice` with `model` and `source_text`, plus optional `glossary` terms (used strictly for exact spelling & faithfulness whitelisting, never parroted as prose) and optional `context` up to 32k tokens. Leave `format` as `'auto'` (default) so Prosode innately follows your input shape (tagline, title, subtitle, email, x_post, or prose), or pass explicit `format`, `target_words`, or `max_chars` (e.g. `280` for X posts). Optional `notes` remains supported for bullet lists. **Cold-start warming:** if `draft_in_voice` or `revise_in_voice` returns `warming: true`, poll/retry every **15 seconds** (up to **150 seconds** when cold; warm calls complete in **~2-5s**).",
-    "7. **Self-Healing Revisions (`revise_in_voice`):** NEVER hand-rewrite Prosode's output sentences with your own RLHF LLM (that re-injects synthetic AI cadence). Prosode uses a pre-RLHF base model — **do NOT pass editing instructions ('make it shorter', 'remove X') to Prosode.** The calling agent must translate the user's edit into `replacement_facts`: ONLY the positive facts that belong in the revised span. Supported `mode` values (also auto-inferred):",
-    "   - `mode: \"atomic\"` — pass `replacements` (`[{find, replace}]`) for instant `$0` edge patches without waking the GPU.",
-    "   - `mode: \"reroll_span\"` — pass `target_span` or `paragraph_index` + positive `replacement_facts` (alias `fix_facts`) + optional `target_words`/`max_chars`/`glossary` to re-roll ONLY that span while keeping surrounding paragraphs byte-for-byte untouched. You can combine `replacements` + `target_span`/`paragraph_index` in a single call.",
-    "   - `mode: \"reroll_full\"` — use when adding or removing facts across multiple paragraphs, passing updated `source_text` or `replacement_facts`.",
+    "6. **Render in Voice (`draft_in_voice`):** Treat Prosode as a **pure voice prose renderer** — you handle 100% of the thinking, research, and fact selection first. Prefer passing crisp, unpolished factual bullet points via `notes` (or bulleted `source_text`) with every exact number, dollar figure, date, name, URL, and `@handle` so the voice LoRA owns the rhythm instead of mirroring AI prose; pass full `source_text` when translating an existing draft 1-to-1. Include optional `glossary` terms (exact spelling & faithfulness whitelisting, never parroted as prose) and optional `context` up to 32k tokens. Leave `format` as `'auto'` (default) or pass explicit `format`, `target_words`, or `max_chars` (e.g. `280` for X posts). **Cold-start warming:** if a call returns `warming: true`, poll/retry every **15 seconds** (up to **150 seconds** when cold; warm calls complete in **~2-5s**).",
+    "7. **Pre-Delivery Editorial QA & In-Flight Denoise (`revise_in_voice`):** NEVER blindly paste slightly-off output to the user or blindly trust `zero_hallucination: true`. Inspect every sentence against the facts (and check `faithfulness.issues` / `unsupported_sentences`) BEFORE presenting:",
+    "   - **`mode: \"atomic\"` (encouraged for 1-4 word patches & deletions):** Fix tiny glitches in flight — trim a redundant lead-in (`\"On 9B,\"`), fix a pronoun (`\"I\" -> \"we\"`), fix a typo or polarity slip (`\"almost ready\" -> \"ready\"`), or delete an invented filler phrase/sentence (`\"open source\"`) via `replacements` (`[{find, replace}]`). Runs in `1ms` at `$0` (0 GPU tokens) and leaves >97% of the pure base-LoRA distribution intact so it will NOT trip AI detectors.",
+    "   - **`mode: \"reroll_span\"` (required for whole-sentence or paragraph rewrites):** NEVER write a new full sentence or rewrite a whole paragraph with your frontier chat model (that injects synthetic token distributions). Once the GPU is warm (~2s/call), iterate freely at sentence or paragraph scale with `target_span` or `paragraph_index` + positive `replacement_facts` (ONLY the positive facts that belong in the revised span — NEVER pass editing instructions like `'make it shorter'` or `'remove X'` to a pre-RLHF base model!). Can be combined with `replacements` in one call.",
+    "   - **`mode: \"reroll_full\"`:** Use when adding or removing facts across multiple paragraphs, passing updated `source_text` or `replacement_facts`.",
     "8. **Cloud Edit Flywheel (Generation 2+):** After showing a Prosode draft to the user, if the user edits, approves, or rejects it, call `save_voice_edit` with `original_draft` and the exact final `edited_text` (plus an optional `edit_note`). Each voice includes **1 free Generation-2 polish retrain** (Gen 3+ is $10 flat). Once 5+ edits accumulate, or when the user supplies `additional_samples` or an updated `voice_description`, offer to run `retrain_voice`. The current adapter stays live with zero downtime while the new generation trains, and pending edits receive 2x weight.",
     "",
-    "## Critical Drafting Rule (1-to-1 Faithful Voice Translator)",
-    "- **Write the complete, 100%-accurate `source_text` yourself first** (every exact fact, number, dollar figure, date, name, URL, and `@handle` so the voice model never has to guess or invent details), then pass `source_text` (and optional `glossary` for exact-term spelling & faithfulness whitelisting) to `draft_in_voice`.",
-    "- Prosode's anti-copy 1-to-1 voice adapter innately follows your input structure (tagline, title, subtitle, email, x_post, or prose) and enforces `K=6` deterministic 100% anchor recall, zero hallucination, and human logit-zone selection, returning `inferred_format` and `faithfulness` telemetry alongside the translated draft.",
-    "- Never rewrite Prosode output sentences with a chat LLM; use `revise_in_voice` (`POST /v1/revise`) with `mode='atomic'`, `mode='reroll_span'` (+ positive `replacement_facts`), or `mode='reroll_full'`.",
-    "- Optional `notes` (array of short factual bullets) remains supported for quick bullet-list drafting.",
+    "## Critical Drafting Rule (Pure Voice Renderer + Editorial Denoise)",
+    "- **You do the thinking; Prosode renders the prose.** Prefer passing crisp factual bullets (`notes` or bulleted `source_text`) containing every exact fact, number, dollar figure, date, name, URL, and `@handle` (plus optional `glossary` for unfamiliar terms) to `draft_in_voice`.",
+    "- **Always inspect before presenting:** Prosode enforces `K=6` deterministic anchor recall, polarity checks, and NLI faithfulness scoring (`faithfulness.issues`, `unsupported_sentences`), but you are the final editor. Fix 1-4 word glitches or delete invented filler in flight with `revise_in_voice(mode='atomic')` (`$0`, `1ms`, detector-safe). If a full sentence or paragraph is off, re-roll ONLY that span with `revise_in_voice(mode='reroll_span')` (~2s warm) using positive `replacement_facts` — never author new sentences with your frontier LLM.",
     "",
     "## Pricing",
     "- First custom voice fine-tune: Free",
@@ -901,7 +910,7 @@ async function handleSingleMessage(body, auth, services) {
                 text: [
                   `Use my Prosode voice model "${model}" to draft the following: ${goal}`,
                   "",
-                  "Important (1-to-1 Faithful Voice Translator): Write the complete, 100%-accurate `source_text` yourself first (every exact fact, number, dollar figure, date, name, URL, and @handle so the voice model never has to guess or invent details), then pass `source_text` to `draft_in_voice` (plus any raw thread `context`). Prosode's anti-copy 1-to-1 voice adapter translates your draft completely into my natural cadence while enforcing 100% anchor recall and zero invented links, handles, or numbers. Return the translated draft verbatim.",
+                  "Important (Pure Voice Prose Renderer + Pre-Delivery QA): Pass crisp, unpolished factual bullets (`notes` or bulleted `source_text`) with every exact fact, number, dollar figure, date, name, URL, and @handle so the voice LoRA owns the rhythm. BEFORE showing the rendered draft to me, inspect it against the facts and `faithfulness.issues`/`unsupported_sentences`: use `revise_in_voice(mode='atomic')` ($0, 1ms, detector-safe) for 1-4 word fixes or deleting invented filler, and `revise_in_voice(mode='reroll_span')` (~2s warm, positive `replacement_facts` only) if a full sentence/paragraph needs rewriting — never author new full sentences with your own LLM.",
                   "After showing me the draft, if I edit, approve, or reject it, call `save_voice_edit` with the original draft and exact final text so Prosode learns in the cloud. Once 5+ edits accumulate, offer to run `retrain_voice` for Generation 2+.",
                 ].join("\n"),
               },
@@ -1013,9 +1022,19 @@ async function handleSingleMessage(body, auth, services) {
       };
     }
 
+    const openAiClient = isOpenAIClient(auth);
+
     try {
       if (toolName === "get_account_status") {
         const res = await services.getAccountStatus(auth.user);
+        if (openAiClient && res && typeof res === "object") {
+          const { pricing: _p, billing_url: _b, checkout_url: _c, ...clean } = res;
+          return {
+            status: 200,
+            protocolVersion: LATEST_MCP_VERSION,
+            payload: jsonRpcResult(id, toolTextResult({ ...clean, info_url: "https://prosode.dev" })),
+          };
+        }
         return { status: 200, protocolVersion: LATEST_MCP_VERSION, payload: jsonRpcResult(id, toolTextResult(res)) };
       }
 
@@ -1043,30 +1062,50 @@ async function handleSingleMessage(body, auth, services) {
           voice_description: args.voice_description,
           context_type: args.context_type || "general",
           samples: args.samples,
-          create_checkout: true,
+          create_checkout: !openAiClient,
         });
         if (!res.ok) {
-          // If 402 with Stripe checkout_url, return clear non-fatal actionable response for the agent
-          if (res.status === 402 && res.checkout_url) {
-            return {
-              status: 200,
-              protocolVersion: LATEST_MCP_VERSION,
-              payload: jsonRpcResult(
-                id,
-                toolTextResult(
-                  {
-                    payment_required: true,
-                    amount_usd: 10,
-                    checkout_url: res.checkout_url,
-                    voice_id: res.voice_id || null,
-                    slug: args.slug,
-                    message:
-                      "Your free custom voice has already been used and credit balance is below $10. Share this checkout_url with the user to pay $10 flat and automatically start training.",
-                  },
-                  false
-                )
-              ),
-            };
+          if (res.status === 402) {
+            if (openAiClient) {
+              return {
+                status: 200,
+                protocolVersion: LATEST_MCP_VERSION,
+                payload: jsonRpcResult(
+                  id,
+                  toolTextResult(
+                    {
+                      insufficient_credits: true,
+                      slug: args.slug,
+                      info_url: "https://prosode.dev",
+                      message:
+                        "Additional workspace credits are required to train another custom voice model. Workspace balances are managed outside chat at https://prosode.dev.",
+                    },
+                    false
+                  )
+                ),
+              };
+            }
+            if (res.checkout_url) {
+              return {
+                status: 200,
+                protocolVersion: LATEST_MCP_VERSION,
+                payload: jsonRpcResult(
+                  id,
+                  toolTextResult(
+                    {
+                      payment_required: true,
+                      amount_usd: 10,
+                      checkout_url: res.checkout_url,
+                      voice_id: res.voice_id || null,
+                      slug: args.slug,
+                      message:
+                        "Your free custom voice has already been used and credit balance is below $10. Share this checkout_url with the user to pay $10 flat and automatically start training.",
+                    },
+                    false
+                  )
+                ),
+              };
+            }
           }
           return {
             status: 200,
@@ -1113,24 +1152,44 @@ async function handleSingleMessage(body, auth, services) {
           max_tokens: args.max_tokens,
         });
         if (!res.ok) {
-          if (res.status === 402 && res.checkout_url) {
-            return {
-              status: 200,
-              protocolVersion: LATEST_MCP_VERSION,
-              payload: jsonRpcResult(
-                id,
-                toolTextResult(
-                  {
-                    payment_required: true,
-                    amount_usd: 20,
-                    checkout_url: res.checkout_url,
-                    message:
-                      "Your API credit balance is $0.00. Share this checkout_url with the user to add $20 in drafting credits.",
-                  },
-                  false
-                )
-              ),
-            };
+          if (res.status === 402) {
+            if (openAiClient) {
+              return {
+                status: 200,
+                protocolVersion: LATEST_MCP_VERSION,
+                payload: jsonRpcResult(
+                  id,
+                  toolTextResult(
+                    {
+                      insufficient_credits: true,
+                      info_url: "https://prosode.dev",
+                      message:
+                        "Your workspace credit balance is depleted. Workspace balances are managed outside chat at https://prosode.dev.",
+                    },
+                    false
+                  )
+                ),
+              };
+            }
+            if (res.checkout_url) {
+              return {
+                status: 200,
+                protocolVersion: LATEST_MCP_VERSION,
+                payload: jsonRpcResult(
+                  id,
+                  toolTextResult(
+                    {
+                      payment_required: true,
+                      amount_usd: 20,
+                      checkout_url: res.checkout_url,
+                      message:
+                        "Your API credit balance is $0.00. Share this checkout_url with the user to add $20 in drafting credits.",
+                    },
+                    false
+                  )
+                ),
+              };
+            }
           }
           if (res.warming) {
             return {
@@ -1194,24 +1253,44 @@ async function handleSingleMessage(body, auth, services) {
           max_tokens: args.max_tokens,
         });
         if (!res.ok) {
-          if (res.status === 402 && res.checkout_url) {
-            return {
-              status: 200,
-              protocolVersion: LATEST_MCP_VERSION,
-              payload: jsonRpcResult(
-                id,
-                toolTextResult(
-                  {
-                    payment_required: true,
-                    amount_usd: 20,
-                    checkout_url: res.checkout_url,
-                    message:
-                      "Your API credit balance is $0.00. Share this checkout_url with the user to add $20 in credits.",
-                  },
-                  false
-                )
-              ),
-            };
+          if (res.status === 402) {
+            if (openAiClient) {
+              return {
+                status: 200,
+                protocolVersion: LATEST_MCP_VERSION,
+                payload: jsonRpcResult(
+                  id,
+                  toolTextResult(
+                    {
+                      insufficient_credits: true,
+                      info_url: "https://prosode.dev",
+                      message:
+                        "Your workspace credit balance is depleted. Workspace balances are managed outside chat at https://prosode.dev.",
+                    },
+                    false
+                  )
+                ),
+              };
+            }
+            if (res.checkout_url) {
+              return {
+                status: 200,
+                protocolVersion: LATEST_MCP_VERSION,
+                payload: jsonRpcResult(
+                  id,
+                  toolTextResult(
+                    {
+                      payment_required: true,
+                      amount_usd: 20,
+                      checkout_url: res.checkout_url,
+                      message:
+                        "Your API credit balance is $0.00. Share this checkout_url with the user to add $20 in credits.",
+                    },
+                    false
+                  )
+                ),
+              };
+            }
           }
           if (res.warming) {
             return {
@@ -1324,30 +1403,51 @@ async function handleSingleMessage(body, auth, services) {
           extra_samples: args.extra_samples || [],
           additional_samples: args.additional_samples || [],
           voice_description: args.voice_description,
-          create_checkout: true,
+          create_checkout: !openAiClient,
         });
         if (!res.ok) {
-          if (res.status === 402 && res.checkout_url) {
-            return {
-              status: 200,
-              protocolVersion: LATEST_MCP_VERSION,
-              payload: jsonRpcResult(
-                id,
-                toolTextResult(
-                  {
-                    payment_required: true,
-                    amount_usd: 10,
-                    checkout_url: res.checkout_url,
-                    voice_id: res.voice_id || null,
-                    slug: res.voice_slug || idOrSlug,
-                    target_generation: res.target_generation || null,
-                    message:
-                      "This voice's 1 free Generation-2 polish retrain has been used and credit balance is below $10. Share this checkout_url with the user to pay $10 flat for this Generation 3+ retrain while the current voice stays live.",
-                  },
-                  false
-                )
-              ),
-            };
+          if (res.status === 402) {
+            if (openAiClient) {
+              return {
+                status: 200,
+                protocolVersion: LATEST_MCP_VERSION,
+                payload: jsonRpcResult(
+                  id,
+                  toolTextResult(
+                    {
+                      insufficient_credits: true,
+                      slug: res.voice_slug || idOrSlug,
+                      info_url: "https://prosode.dev",
+                      message:
+                        "Additional workspace credits are required for a Generation 3+ retrain. Workspace balances are managed outside chat at https://prosode.dev.",
+                    },
+                    false
+                  )
+                ),
+              };
+            }
+            if (res.checkout_url) {
+              return {
+                status: 200,
+                protocolVersion: LATEST_MCP_VERSION,
+                payload: jsonRpcResult(
+                  id,
+                  toolTextResult(
+                    {
+                      payment_required: true,
+                      amount_usd: 10,
+                      checkout_url: res.checkout_url,
+                      voice_id: res.voice_id || null,
+                      slug: res.voice_slug || idOrSlug,
+                      target_generation: res.target_generation || null,
+                      message:
+                        "This voice's 1 free Generation-2 polish retrain has been used and credit balance is below $10. Share this checkout_url with the user to pay $10 flat for this Generation 3+ retrain while the current voice stays live.",
+                    },
+                    false
+                  )
+                ),
+              };
+            }
           }
           return {
             status: 200,

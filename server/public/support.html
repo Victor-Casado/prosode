@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Support - Prosode</title>
+  <meta name="description" content="Get help with Prosode custom writing-style models, MCP connections, OAuth 2.1 setup, billing, and data deletion." />
+  <link rel="icon" type="image/svg+xml" href="/brand/logo.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Instrument+Sans:wght@500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #F8F8F6;
+      --surface: #FFFFFF;
+      --surface-subtle: #F3F3EF;
+      --border: #E2E2DC;
+      --ink: #111210;
+      --ink-secondary: #444742;
+      --ink-muted: #575A54;
+      --accent: #0E6245;
+      --font-display: 'Instrument Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-sans: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+      --radius-md: 12px;
+      --radius-sm: 8px;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background-color: var(--bg);
+      background-image: url('/assets/paper-grain.webp');
+      background-repeat: repeat;
+      background-size: 512px 512px;
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 15.5px;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+    header { border-bottom: 1px solid var(--border); background: var(--surface); }
+    .header-inner {
+      max-width: 760px; margin: 0 auto; padding: 16px 24px;
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    }
+    .brand {
+      display: inline-flex; align-items: center; gap: 9px;
+      font-family: var(--font-display); font-size: 17px; font-weight: 600;
+      letter-spacing: -0.02em; color: var(--ink); text-decoration: none;
+    }
+    .nav-links { display: flex; align-items: center; gap: 18px; font-size: 14px; }
+    .nav-links a { color: var(--ink-secondary); text-decoration: none; }
+    .nav-links a:hover { color: var(--ink); }
+    main { max-width: 760px; margin: 40px auto 72px; padding: 0 24px; }
+    .doc-card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius-md); padding: 36px 32px;
+    }
+    h1 {
+      margin: 0 0 8px; font-family: var(--font-display); font-size: 32px;
+      font-weight: 600; letter-spacing: -0.025em; line-height: 1.2;
+    }
+    .meta {
+      margin: 0 0 28px; font-family: var(--font-mono); font-size: 12.5px; color: var(--ink-muted);
+    }
+    h2 {
+      margin: 28px 0 10px; font-family: var(--font-display); font-size: 19px;
+      font-weight: 600; letter-spacing: -0.015em;
+    }
+    p, li { color: var(--ink-secondary); margin: 0 0 12px; max-width: 65ch; }
+    ul { padding-left: 20px; margin: 0 0 14px; }
+    code {
+      font-family: var(--font-mono); font-size: 13px;
+      background: var(--surface-subtle); padding: 2px 5px; border-radius: 4px; color: var(--ink);
+    }
+    .contact-box {
+      background: var(--surface-subtle); border: 1px solid var(--border);
+      border-radius: var(--radius-sm); padding: 16px 18px; margin: 18px 0 22px;
+    }
+    .contact-box p { margin: 0; }
+    a { color: var(--accent); }
+    footer {
+      max-width: 760px; margin: 0 auto 48px; padding: 0 24px;
+      display: flex; justify-content: space-between; gap: 16px; font-size: 13px; color: var(--ink-muted);
+    }
+    footer a { color: var(--ink-secondary); text-decoration: none; }
+    @media (max-width: 640px) { .doc-card { padding: 24px 20px; } }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="header-inner">
+      <a class="brand" href="/">
+        <svg width="20" height="20" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <rect x="2" y="14" width="4" height="12" rx="1" fill="currentColor" />
+          <rect x="10" y="4" width="4" height="22" rx="1" fill="currentColor" />
+          <rect x="18" y="10" width="4" height="8" rx="1" fill="var(--accent)" />
+          <rect x="26" y="12" width="4" height="14" rx="1" fill="currentColor" />
+        </svg>
+        <span>prosode</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="/docs">Docs</a>
+        <a href="/privacy">Privacy</a>
+        <a href="/app">Workspace</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <article class="doc-card">
+      <h1>Prosode Support</h1>
+      <p class="meta">Published and operated by Thalient Labs Inc. (Jordan Gibbs) · prosode.dev</p>
+
+      <div class="contact-box">
+        <p><strong>Direct email support:</strong> <a href="mailto:hello@prosode.dev">hello@prosode.dev</a> (typical response within 1 business day).<br />
+        <strong>Bug reports &amp; open-source issues:</strong> <a href="https://github.com/jordan-gibbs/prosode/issues" target="_blank" rel="noopener">github.com/jordan-gibbs/prosode/issues</a></p>
+      </div>
+
+      <h2>Common troubleshooting</h2>
+      <ul>
+        <li><strong>First draft after idle period returns <code>warming: true</code>:</strong> Prosode's on-demand GPU inference engine scales to zero when idle and wakes in ~60-150 seconds on the first request. Retry after 15 seconds; once warm, drafts return in ~2-5 seconds.</li>
+        <li><strong>Voice sounds too close to generic AI:</strong> Train on 40 to 150 real human-written samples (5,000+ total words) from a single writing register rather than mixing emails, chat prompts, and social posts into one voice.</li>
+        <li><strong>OAuth connection issues in Claude, ChatGPT, or Cursor:</strong> Make sure you are connecting to <code>https://prosode.dev/v1/mcp</code> and approving access in your browser. See <a href="/docs#connect">prosode.dev/docs</a> for step-by-step setup and API key fallback.</li>
+      </ul>
+
+      <h2>Account, billing, and data deletion</h2>
+      <ul>
+        <li><strong>Delete a voice model:</strong> Delete any voice immediately from <a href="/app">prosode.dev/app</a>, via <code>DELETE /v1/voices/:id</code>, or via the <code>delete_voice</code> MCP tool. Stored samples and LoRA adapter weights are removed from Cloudflare R2 immediately.</li>
+        <li><strong>Delete your entire account or request a refund:</strong> Email <a href="mailto:hello@prosode.dev">hello@prosode.dev</a> from your account email address.</li>
+        <li><strong>Privacy &amp; legal:</strong> Read our <a href="/privacy">Privacy Policy</a> and <a href="/terms">Terms of Service</a>.</li>
+      </ul>
+    </article>
+  </main>
+
+  <footer>
+    <span>Thalient Labs Inc. · prosode.dev</span>
+    <span><a href="/docs">Docs</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></span>
+  </footer>
+</body>
+</html>

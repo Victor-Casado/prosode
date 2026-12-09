@@ -1,0 +1,21 @@
+{
+  "name": "prosode",
+  "version": "0.4.0",
+  "description": "Train private writing-style LoRAs on 20-200 real samples and draft emails, Slack replies, PR reviews, and posts in your real voice.",
+  "author": {
+    "name": "Jordan Gibbs (Thalient Labs Inc.)",
+    "url": "https://prosode.dev"
+  },
+  "homepage": "https://prosode.dev",
+  "repository": "https://github.com/jordan-gibbs/prosode",
+  "license": "MIT",
+  "keywords": [
+    "mcp",
+    "writing-style",
+    "voice",
+    "lora",
+    "fine-tuning"
+  ],
+  "mcpServers": "./.mcp.json",
+  "skills": "./skills/"
+}

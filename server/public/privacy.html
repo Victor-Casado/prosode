@@ -193,32 +193,33 @@
   <main>
     <article class="doc-card">
       <h1>Privacy Policy</h1>
-      <p class="meta">Effective December 5, 2026 · Operated by Thalient Labs Inc. (prosode.dev)</p>
+      <p class="meta">Effective December 9, 2026 · Operated by Thalient Labs Inc. (prosode.dev)</p>
 
       <p>Prosode trains private voice models from your writing. Here is what we collect, how we store and process it, and how you can delete it.</p>
 
       <h2>1. Data you provide</h2>
       <ul>
-        <li><strong>Account details:</strong> Your email address and authentication identifier provided when you sign in through Clerk (Google, GitHub, or email).</li>
+        <li><strong>Account details:</strong> Your email address and authentication identifier provided when you sign in through Clerk (Google, GitHub, or email/password).</li>
         <li><strong>Writing samples:</strong> Past emails, posts, articles, or excerpts you upload through the console, HTTP API, or MCP server to train a custom voice model.</li>
-        <li><strong>Drafting prompts:</strong> Drafts, notes, and optional context sent to <code style="font-family: var(--font-mono); font-size: 13px;">/v1/draft</code>, <code style="font-family: var(--font-mono); font-size: 13px;">/v1/chat/completions</code>, or <code style="font-family: var(--font-mono); font-size: 13px;">/v1/mcp</code> to generate text.</li>
+        <li><strong>Drafting prompts:</strong> Drafts, bullet notes, optional glossaries, and optional context sent to <code style="font-family: var(--font-mono); font-size: 13px;">/v1/draft</code>, <code style="font-family: var(--font-mono); font-size: 13px;">/v1/revise</code>, <code style="font-family: var(--font-mono); font-size: 13px;">/v1/chat/completions</code>, or <code style="font-family: var(--font-mono); font-size: 13px;">/v1/mcp</code> to generate text.</li>
+        <li><strong>Saved cloud edits (optional):</strong> Draft edits you explicitly save via <code style="font-family: var(--font-mono); font-size: 13px;">save_voice_edit</code> or the Writing Studio to improve your own private voice in Generation 2+ retrains.</li>
         <li><strong>Billing details:</strong> Payments and credit top-ups are handled directly by Stripe. Prosode never sees or stores your full card number.</li>
       </ul>
 
-      <h2>2. Private models and no cross-customer training</h2>
-      <p>Your cleaned writing samples and trained LoRA adapter weights are stored only under your workspace ID in encrypted Cloudflare R2 storage. We never share your writing samples or adapter weights with other users, and we never use your samples or drafting prompts to train models for other customers.</p>
+      <h2>2. Private models and zero cross-customer or third-party model training</h2>
+      <p>Prosode runs open-weights models (<code>Qwen/Qwen3.5-9B-Base</code> for private LoRA voice generation and <code>cross-encoder/nli-deberta-v3-small</code> for faithfulness verification) inside isolated, ephemeral Daytona GPU sandboxes controlled by Prosode. We do not send your writing samples or drafting prompts to third-party foundation-model APIs for inference or training. Your cleaned writing samples and trained LoRA adapter weights are stored exclusively under your workspace ID in encrypted Cloudflare R2 storage, are never shared with other users, and are never used to train base models or models for any other customer.</p>
 
       <h2>3. Infrastructure and subprocessors</h2>
       <ul>
-        <li><strong>Cloudflare (Workers, D1, R2, KV):</strong> API routing, account metadata, usage metering, and encrypted storage of your samples and private voice adapters.</li>
-        <li><strong>Daytona (ephemeral GPU sandboxes):</strong> Runs isolated fine-tuning jobs (~3 minutes) and on-demand drafting inference. Training sandboxes are automatically torn down as soon as your adapter uploads.</li>
+        <li><strong>Cloudflare (Workers, D1, R2, KV):</strong> Edge API routing, OAuth 2.1 token storage, account metadata, usage metering, and encrypted storage of your samples and private voice adapters.</li>
+        <li><strong>Daytona (ephemeral GPU sandboxes):</strong> Runs isolated fine-tuning jobs (~3 minutes) and on-demand drafting inference using open-weights <code>Qwen3.5-9B-Base</code> and <code>DeBERTa-v3</code> models. Training sandboxes are destroyed immediately upon adapter upload; inference sandboxes scale to zero when idle and retain no customer text on disk after shutdown.</li>
         <li><strong>Clerk:</strong> User authentication and session management.</li>
         <li><strong>Stripe:</strong> Live checkout and prepaid credit billing.</li>
         <li><strong>Resend:</strong> Transactional emails (for example, notifying you when a voice finishes training).</li>
       </ul>
 
-      <h2>4. Usage logs and retention</h2>
-      <p>For billing and workspace usage history, we record token counts, latency, and cost per drafting request. We do not save the full text of your drafting prompts or generated outputs in our database after returning the response.</p>
+      <h2>4. Usage logs, MCP telemetry, and retention</h2>
+      <p>For billing, reliability, and abuse prevention, we record per-request token counts, latency, and cost in <code>usage_events</code>, and per-MCP-tool metadata (tool name, outcome, latency, OAuth client name, and user agent) in <code>mcp_calls</code>. We never store the text of your drafting prompts, context, or generated outputs in <code>usage_events</code> or <code>mcp_calls</code>. Operational <code>mcp_calls</code> metadata logs are retained for up to 90 days and then purged. Training samples, saved edits, and private LoRA adapters remain stored only until you delete the voice or your account.</p>
 
       <h2>5. Deletion and control</h2>
       <p class="max-w-prose">Delete any voice model at any time from the workspace console, HTTP API (<code style="font-family: var(--font-mono); font-size: 13px;">DELETE /v1/voices/:id</code>), or MCP (<code style="font-family: var(--font-mono); font-size: 13px;">delete_voice</code>). Deleting a voice immediately removes its stored training samples and LoRA adapter weights from Cloudflare R2 and deletes the database record. To delete your entire account, email <a href="mailto:hello@prosode.dev">hello@prosode.dev</a>.</p>

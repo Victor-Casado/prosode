@@ -1509,6 +1509,10 @@ function createServices(env, ctx = null) {
           ...(Array.isArray(inferRes.raw?.faithfulness?.issues)
             ? { issues: inferRes.raw.faithfulness.issues }
             : {}),
+          ...(Array.isArray(inferRes.raw?.faithfulness?.unsupported_sentences) &&
+          inferRes.raw.faithfulness.unsupported_sentences.length
+            ? { unsupported_sentences: inferRes.raw.faithfulness.unsupported_sentences }
+            : {}),
         }
       : null;
 
@@ -1844,6 +1848,10 @@ function createServices(env, ctx = null) {
           ...(Array.isArray(revRes.raw?.faithfulness?.issues)
             ? { issues: revRes.raw.faithfulness.issues }
             : {}),
+          ...(Array.isArray(revRes.raw?.faithfulness?.unsupported_sentences) &&
+          revRes.raw.faithfulness.unsupported_sentences.length
+            ? { unsupported_sentences: revRes.raw.faithfulness.unsupported_sentences }
+            : {}),
         }
       : null;
 
@@ -1955,12 +1963,12 @@ function buildLlmsTxt(baseUrl) {
     "",
     "> Train 1-to-1 Faithful Voice Translator models on your writing. Connect coding agents with zero-key Browser OAuth 2.1 over Streamable HTTP MCP, or call the OpenAI-compatible HTTP API with a Bearer API key.",
     "",
-    "## 1-to-1 Faithful Voice Translator Workflow",
-    "- Write the complete, 100%-accurate `source_text` yourself first (preserving every exact fact, number, dollar figure, date, name, URL, and `@handle` so the voice model never has to guess or invent details).",
-    "- Pass `source_text` to `draft_in_voice` (MCP) or `POST /v1/draft` (or send prose directly to `POST /v1/chat/completions`), plus optional `glossary` terms (for exact spelling & faithfulness whitelisting), optional `format` (`'auto'` default innately follows tagline, title, subtitle, email, x_post, or prose structure), and optional `target_words`/`max_chars`. During cold startup (`warming: true`), poll/retry every 15s (up to 150s when cold; ~2-5s once warm).",
-    "- Prosode's anti-copy 1-to-1 voice adapter translates your draft completely into the user's trained cadence while enforcing `K=6` deterministic anchor-recall, zero-hallucination, and human logit-zone guards, returning `inferred_format` and `faithfulness` telemetry alongside the translated draft.",
-    "- Never hand-rewrite Prosode output with a frontier chat LLM: call `revise_in_voice` (MCP) or `POST /v1/revise` with `mode='atomic'` (`replacements` for instant $0 edge patches), `mode='reroll_span'` (`target_span`/`paragraph_index` + positive `replacement_facts` — never editing instructions!), or `mode='reroll_full'` for multi-paragraph edits.",
-    "- Quick bullet-list drafting via `notes` remains 100% supported for backward compatibility.",
+    "## Pure Voice Prose Renderer + Pre-Delivery Editorial QA Workflow",
+    "- Treat Prosode as a **pure voice prose renderer**: you (the frontier agent) own 100% of the thinking, research, and fact selection. Prefer passing crisp factual bullets via `notes` (or bulleted `source_text`) with every exact fact, number, dollar figure, date, name, URL, and `@handle` so the voice LoRA owns the rhythm; pass full `source_text` when translating an existing draft 1-to-1.",
+    "- Pass `notes` / `source_text` to `draft_in_voice` (MCP) or `POST /v1/draft` (or `POST /v1/chat/completions`), plus optional `glossary` terms (exact spelling & faithfulness whitelisting), optional `format` (`'auto'` default), and optional `target_words`/`max_chars`. During cold startup (`warming: true`), poll/retry every 15s (up to 150s when cold; ~2-5s once warm).",
+    "- **Always inspect before presenting to the user** (check `faithfulness.issues` and `unsupported_sentences`, never blindly trust `zero_hallucination: true`):",
+    "  - **1-4 word surgical fixes or deletions (encouraged):** Immediately denoise tiny glitches (redundant lead-ins, pronoun swaps, typos, polarity slips like `'almost ready' -> 'ready'`, or deleting invented filler like `'open source'`) in flight with `revise_in_voice(mode='atomic', replacements=[{find, replace}])` (`1ms`, `$0`, leaves >97% pure base-LoRA tokens intact and detector-safe).",
+    "  - **Whole-sentence or paragraph rewrites:** Never author new full sentences with your frontier LLM; once warm (~2s), call `revise_in_voice(mode='reroll_span', target_span|paragraph_index, replacement_facts='ONLY positive facts')` (or `mode='reroll_full'` for multi-paragraph fact edits).",
     "",
     "## Connect via MCP (Zero-Key Browser OAuth 2.1, Primary Flow)",
     `- Endpoint: ${baseUrl}/v1/mcp`,
@@ -2069,7 +2077,7 @@ function buildServerCard(baseUrl) {
       resourceMetadataUrl: `${baseUrl}/.well-known/oauth-protected-resource`,
       authorizationServerMetadataUrl: `${baseUrl}/.well-known/oauth-authorization-server`,
       registrationEndpoint: `${baseUrl}/oauth/register`,
-      scopes: ["mcp:tools", "voices:read", "voices:write", "draft:write"],
+      scopes: ["mcp:tools", "voices:read", "voices:write", "draft:write", "offline_access"],
       fallback: {
         type: "bearer",
         header: "Authorization",
@@ -2256,26 +2264,61 @@ async function handleFetchRequest(request, env, ctx) {
     // ------------------------------------------------------------------------
     // 0. LATE-2026 AX & OAUTH 2.1 DISCOVERY (RFC 9728, RFC 8414, RFC 7591)
     // ------------------------------------------------------------------------
+    const isGetOrHead = method === "GET" || method === "HEAD";
+
     if (
       (pathname === "/.well-known/oauth-protected-resource" ||
         pathname === "/.well-known/oauth-protected-resource/v1/mcp") &&
-      method === "GET"
+      isGetOrHead
     ) {
       const pricing = getPricingConfig(env);
-      return jsonResponse(buildProtectedResourceMetadata(pricing.publicBaseUrl), 200, {
+      const res = jsonResponse(buildProtectedResourceMetadata(pricing.publicBaseUrl), 200, {
         "Cache-Control": "public, max-age=300",
       });
+      return method === "HEAD" ? new Response(null, { status: 200, headers: res.headers }) : res;
     }
 
     if (
       (pathname === "/.well-known/oauth-authorization-server" ||
         pathname === "/.well-known/openid-configuration") &&
-      method === "GET"
+      isGetOrHead
     ) {
       const pricing = getPricingConfig(env);
-      return jsonResponse(buildAuthorizationServerMetadata(pricing.publicBaseUrl), 200, {
+      const res = jsonResponse(buildAuthorizationServerMetadata(pricing.publicBaseUrl), 200, {
         "Cache-Control": "public, max-age=300",
       });
+      return method === "HEAD" ? new Response(null, { status: 200, headers: res.headers }) : res;
+    }
+
+    if (pathname === "/.well-known/openai-apps-challenge" && isGetOrHead) {
+      const challenge = String(env.OPENAI_APPS_CHALLENGE || "").trim();
+      if (!challenge) {
+        return new Response("Not found", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8", ...CORS_HEADERS } });
+      }
+      return new Response(method === "HEAD" ? null : challenge, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/plain; charset=utf-8",
+          "Cache-Control": "no-store",
+          ...CORS_HEADERS,
+        },
+      });
+    }
+
+    if (pathname === "/.well-known/glama.json" && isGetOrHead) {
+      const claim = String(env.GLAMA_CLAIM || "").trim();
+      if (!claim) {
+        return jsonResponse({ ok: false, error: "Not configured" }, 404);
+      }
+      const res = jsonResponse(
+        {
+          $schema: "https://glama.ai/mcp/schemas/connector.json",
+          claim,
+        },
+        200,
+        { "Cache-Control": "public, max-age=300" }
+      );
+      return method === "HEAD" ? new Response(null, { status: 200, headers: res.headers }) : res;
     }
 
     if (pathname === "/oauth/register" && method === "POST") {
@@ -2430,9 +2473,9 @@ async function handleFetchRequest(request, env, ctx) {
       });
     }
 
-    if ((pathname === "/SKILL.md" || pathname === "/skill.md") && method === "GET") {
+    if ((pathname === "/SKILL.md" || pathname === "/skill.md") && isGetOrHead) {
       const pricing = getPricingConfig(env);
-      return new Response(buildSkillMarkdown(pricing.publicBaseUrl), {
+      return new Response(method === "HEAD" ? null : buildSkillMarkdown(pricing.publicBaseUrl), {
         status: 200,
         headers: {
           "Content-Type": "text/markdown; charset=utf-8",
@@ -2444,19 +2487,21 @@ async function handleFetchRequest(request, env, ctx) {
 
     if (
       (pathname === "/.well-known/mcp/server-card.json" || pathname === "/.well-known/mcp.json") &&
-      method === "GET"
+      isGetOrHead
     ) {
       const pricing = getPricingConfig(env);
-      return jsonResponse(buildServerCard(pricing.publicBaseUrl), 200, {
+      const res = jsonResponse(buildServerCard(pricing.publicBaseUrl), 200, {
         "Cache-Control": "public, max-age=300",
       });
+      return method === "HEAD" ? new Response(null, { status: 200, headers: res.headers }) : res;
     }
 
-    if (pathname === "/.well-known/agent-card.json" && method === "GET") {
+    if (pathname === "/.well-known/agent-card.json" && isGetOrHead) {
       const pricing = getPricingConfig(env);
-      return jsonResponse(buildAgentCard(pricing.publicBaseUrl), 200, {
+      const res = jsonResponse(buildAgentCard(pricing.publicBaseUrl), 200, {
         "Cache-Control": "public, max-age=300",
       });
+      return method === "HEAD" ? new Response(null, { status: 200, headers: res.headers }) : res;
     }
 
     // ------------------------------------------------------------------------
@@ -2573,16 +2618,14 @@ async function handleFetchRequest(request, env, ctx) {
           .run(),
       ]);
 
-      const alertTo = (env.ALERT_EMAIL || "").trim();
-      if (alertTo) {
-        const alertPromise = sendEmail(env, {
-          to: alertTo,
-          subject: `New Prosode early access signup: ${email}`,
-          text: `Email: ${email}\nFirst voice context: ${context}\nCountry: ${country || "unknown"}\nReferer: ${referer || "direct"}\nTime: ${now}\n`,
-        }).catch(() => {});
-        if (ctx && typeof ctx.waitUntil === "function") {
-          ctx.waitUntil(alertPromise);
-        }
+      const alertTo = env.ALERT_EMAIL || "jordan@jordangibbs.xyz";
+      const alertPromise = sendEmail(env, {
+        to: alertTo,
+        subject: `New Prosode early access signup: ${email}`,
+        text: `Email: ${email}\nFirst voice context: ${context}\nCountry: ${country || "unknown"}\nReferer: ${referer || "direct"}\nTime: ${now}\n`,
+      }).catch(() => {});
+      if (ctx && typeof ctx.waitUntil === "function") {
+        ctx.waitUntil(alertPromise);
       }
 
       return jsonResponse({ ok: true, email, context });
@@ -3263,7 +3306,34 @@ async function handleFetchRequest(request, env, ctx) {
         );
       }
 
+      auth.clientMeta = {
+        userAgent: request.headers.get("user-agent") || "",
+      };
+
+      const mcpStartMs = Date.now();
       const mcpRes = await handleMcpPayload(parsed.data, auth, services);
+      const mcpLatencyMs = Date.now() - mcpStartMs;
+
+      // Privacy-safe funnel telemetry for tools/call (metadata only, zero content, 90-day retention)
+      if (parsed.data?.method === "tools/call" && env?.DB && auth?.user?.id) {
+        const toolName = String(parsed.data?.params?.name || "unknown").slice(0, 64);
+        const isErr = Boolean(mcpRes?.payload?.error) || Boolean(mcpRes?.payload?.result?.isError);
+        const outcome = isErr ? "error" : "ok";
+        const clientName = String(auth?.oauth?.client_name || auth?.authType || "unknown").slice(0, 80);
+        const ua = String(auth.clientMeta.userAgent || "").slice(0, 160);
+        const logId = generateId("mcpc");
+        const logPromise = env.DB.prepare(
+          `INSERT INTO mcp_calls (id, user_id, client_name, user_agent, tool_name, outcome, latency_ms)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
+        )
+          .bind(logId, auth.user.id, clientName, ua, toolName, outcome, mcpLatencyMs)
+          .run()
+          .catch(() => {});
+        if (ctx && typeof ctx.waitUntil === "function") {
+          ctx.waitUntil(logPromise);
+        }
+      }
+
       const mcpHeaders = {
         "MCP-Protocol-Version": mcpRes.protocolVersion || LATEST_MCP_VERSION,
       };
@@ -3314,6 +3384,8 @@ async function handleFetchRequest(request, env, ctx) {
           path: `/blog/${p.slug}`,
           lastmod: p.published_date || defaultLastmod,
         })),
+        { path: "/docs", lastmod: defaultLastmod },
+        { path: "/support", lastmod: defaultLastmod },
         { path: "/privacy", lastmod: defaultLastmod },
         { path: "/terms", lastmod: defaultLastmod },
         { path: "/llms.txt", lastmod: defaultLastmod },
@@ -3438,6 +3510,16 @@ async function handleFetchRequest(request, env, ctx) {
     if (pathname === "/app" || pathname === "/app/") {
       const appUrl = new URL("/app.html", url.origin);
       return env.ASSETS.fetch(new Request(appUrl.toString(), request));
+    }
+
+    if (pathname === "/docs" || pathname === "/docs/") {
+      const pageUrl = new URL("/docs.html", url.origin);
+      return env.ASSETS.fetch(new Request(pageUrl.toString(), request));
+    }
+
+    if (pathname === "/support" || pathname === "/support/") {
+      const pageUrl = new URL("/support.html", url.origin);
+      return env.ASSETS.fetch(new Request(pageUrl.toString(), request));
     }
 
     if (pathname === "/privacy" || pathname === "/privacy/") {

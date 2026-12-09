@@ -279,7 +279,7 @@ try {
     assert.equal(meta.resource, "https://prosode.dev/v1/mcp");
     assert.deepEqual(meta.authorization_servers, ["https://prosode.dev"]);
     assert.deepEqual(meta.bearer_methods_supported, ["header"]);
-    assert.deepEqual(meta.scopes_supported, ["mcp:tools", "voices:read", "voices:write", "draft:write"]);
+    assert.deepEqual(meta.scopes_supported, ["mcp:tools", "voices:read", "voices:write", "draft:write", "offline_access"]);
   }
 
   // 3. RFC 8414 Authorization Server Metadata (both endpoints)
@@ -293,6 +293,7 @@ try {
     const meta = await res.json();
     assert.equal(meta.issuer, "https://prosode.dev");
     assert.equal(meta.authorization_endpoint, "https://prosode.dev/oauth/authorize");
+    assert.equal(meta.client_id_metadata_document_supported, true);
     assert.equal(meta.token_endpoint, "https://prosode.dev/oauth/token");
     assert.equal(meta.registration_endpoint, "https://prosode.dev/oauth/register");
     assert.equal(meta.revocation_endpoint, "https://prosode.dev/oauth/revoke");
@@ -775,7 +776,8 @@ try {
   const retrainTool = mcpToolsBody.result.tools.find((t) => t.name === "retrain_voice");
   assert.ok(retrainTool.inputSchema.properties.additional_samples);
   assert.ok(retrainTool.inputSchema.properties.voice_description);
-  assert.ok(retrainTool.description.includes("1 free Generation-2 polish retrain"));
+  assert.ok(retrainTool.description.includes("Generation 2+ retrain"));
+  assert.ok(!retrainTool.description.includes("checkout_url"));
 
   // Verify Revocation (POST /oauth/revoke) invalidates active access token
   const revokeRes = await worker.fetch(

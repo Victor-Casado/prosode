@@ -147,6 +147,8 @@ export async function authenticateOAuthToken(token, env, ctx) {
        t.client_id AS client_id,
        t.scope AS scope,
        t.expires_at AS expires_at,
+       c.client_name AS oauth_client_name,
+       c.redirect_uris_json AS oauth_redirect_uris_json,
        u.id AS user_id,
        u.clerk_user_id,
        u.email,
@@ -156,6 +158,7 @@ export async function authenticateOAuthToken(token, env, ctx) {
        u.created_at
      FROM oauth_tokens t
      JOIN users u ON u.id = t.user_id
+     LEFT JOIN oauth_clients c ON c.client_id = t.client_id
      WHERE t.token_hash = ? AND t.revoked_at IS NULL
      LIMIT 1`
   )
@@ -190,6 +193,8 @@ export async function authenticateOAuthToken(token, env, ctx) {
     oauth: {
       id: row.oauth_token_id,
       client_id: row.client_id,
+      client_name: row.oauth_client_name || null,
+      redirect_uris_json: row.oauth_redirect_uris_json || null,
       scope: row.scope,
     },
     user: {

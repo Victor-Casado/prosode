@@ -1,0 +1,11 @@
+{
+  "name": "prosode",
+  "version": "0.4.0",
+  "description": "Fine-tuned writing-style models trained on your past writing over Streamable HTTP MCP (OAuth 2.1).",
+  "mcpServers": {
+    "prosode": {
+      "httpUrl": "https://prosode.dev/v1/mcp"
+    }
+  },
+  "contextFileName": "GEMINI.md"
+}

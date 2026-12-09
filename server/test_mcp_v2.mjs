@@ -169,14 +169,14 @@ const initRes = await handleMcpPayload(
 assert.equal(initRes.status, 200);
 assert.equal(initRes.protocolVersion, "2025-11-25");
 assert.equal(initRes.payload.result.protocolVersion, LATEST_MCP_VERSION);
-assert.ok(initRes.payload.result.instructions.includes("LinkedIn"));
-assert.ok(initRes.payload.result.instructions.includes("Clone a style"));
 assert.ok(initRes.payload.result.instructions.includes("prosode://collection-playbook"));
+assert.ok(initRes.payload.result.instructions.includes("prosode://guide"));
 assert.ok(initRes.payload.result.instructions.includes("save_voice_edit"));
 assert.ok(initRes.payload.result.instructions.includes("retrain_voice"));
-assert.ok(initRes.payload.result.instructions.includes("1-TO-1 FAITHFUL VOICE TRANSLATOR"));
+assert.ok(initRes.payload.result.instructions.includes("revise_in_voice"));
 assert.ok(initRes.payload.result.instructions.includes("source_text"));
 assert.ok(!initRes.payload.result.instructions.includes("NEVER pass a polished AI-written paragraph"));
+assert.ok(!initRes.payload.result.instructions.includes("checkout_url"));
 
 // 2. Notification returns 202 with null payload
 const notifRes = await handleMcpPayload({ jsonrpc: "2.0", method: "notifications/initialized" }, mockAuth, mockServices);
@@ -209,8 +209,11 @@ assert.ok(byName.revise_in_voice.inputSchema.properties.replacements);
 assert.ok(byName.revise_in_voice.inputSchema.properties.target_span);
 assert.ok(byName.revise_in_voice.inputSchema.properties.paragraph_index);
 assert.ok(byName.revise_in_voice.inputSchema.properties.glossary);
-assert.ok(byName.revise_in_voice.description.includes("pre-RLHF base model"));
+assert.ok(byName.revise_in_voice.description.includes("mode='atomic'"));
+assert.ok(byName.revise_in_voice.description.includes("mode='reroll_span'"));
 assert.ok(byName.revise_in_voice.description.includes("replacement_facts"));
+assert.ok(!byName.revise_in_voice.description.includes("ALWAYS"));
+assert.ok(!byName.revise_in_voice.description.includes("NEVER"));
 assert.deepEqual(byName.draft_in_voice.inputSchema.required, ["model"]);
 assert.deepEqual(byName.revise_in_voice.inputSchema.required, ["model", "draft"]);
 
@@ -418,7 +421,8 @@ const guideRes = await handleMcpPayload(
   mockAuth,
   mockServices
 );
-assert.ok(guideRes.payload.result.contents[0].text.includes("1-to-1 Faithful Voice Translator"));
+assert.ok(guideRes.payload.result.contents[0].text.includes("Pure Voice Renderer"));
+assert.ok(guideRes.payload.result.contents[0].text.includes("Pre-Delivery Editorial QA"));
 assert.ok(guideRes.payload.result.contents[0].text.includes("source_text"));
 
 const draftPromptRes = await handleMcpPayload(
@@ -432,7 +436,8 @@ const draftPromptRes = await handleMcpPayload(
   mockServices
 );
 assert.ok(draftPromptRes.payload.result.messages[0].content.text.includes("source_text"));
-assert.ok(draftPromptRes.payload.result.messages[0].content.text.includes("1-to-1 Faithful Voice Translator"));
+assert.ok(draftPromptRes.payload.result.messages[0].content.text.includes("Pure Voice Prose Renderer"));
+assert.ok(draftPromptRes.payload.result.messages[0].content.text.includes("revise_in_voice(mode='atomic')"));
 
 // 16. revise_in_voice handles both instant atomic replacements and targeted span voice-LoRA rerolls
 const atomicRevRes = await handleMcpPayload(
@@ -479,4 +484,38 @@ assert.equal(spanRevRes.payload.result.isError, undefined);
 assert.equal(spanRevRes.payload.result.structuredContent.revise_mode, "reroll_span");
 assert.ok(spanRevRes.payload.result.structuredContent.draft.includes("Pangram 4.1 detector intact"));
 
-console.log("ALL 16 LATE-2026 MCP + 1-TO-1 TRANSLATOR + REVISE_IN_VOICE + GLOSSARY + FAITHFULNESS TESTS PASSED");
+// 17. OpenAI client detection suppresses checkout_url / commerce fields per OpenAI plugin guidelines
+const openAiAuth = {
+  ...mockAuth,
+  oauth: { id: "tok_oai", client_id: "prs_cli_oai", client_name: "ChatGPT", scope: "mcp:tools offline_access" },
+  clientMeta: { userAgent: "openai-mcp/1.0" },
+};
+const oaiPaidTrain = await handleMcpPayload(
+  {
+    jsonrpc: "2.0",
+    id: 21,
+    method: "tools/call",
+    params: { name: "train_voice", arguments: { slug: "paid_voice", samples: ["s1", "s2", "s3", "s4", "s5"] } },
+  },
+  openAiAuth,
+  mockServices
+);
+assert.equal(oaiPaidTrain.payload.result.structuredContent.insufficient_credits, true);
+assert.equal(oaiPaidTrain.payload.result.structuredContent.checkout_url, undefined);
+assert.equal(oaiPaidTrain.payload.result.structuredContent.info_url, "https://prosode.dev");
+
+const oaiBrokeDraft = await handleMcpPayload(
+  {
+    jsonrpc: "2.0",
+    id: 22,
+    method: "tools/call",
+    params: { name: "draft_in_voice", arguments: { model: "broke_model", notes: ["test"] } },
+  },
+  openAiAuth,
+  mockServices
+);
+assert.equal(oaiBrokeDraft.payload.result.structuredContent.insufficient_credits, true);
+assert.equal(oaiBrokeDraft.payload.result.structuredContent.checkout_url, undefined);
+assert.equal(oaiBrokeDraft.payload.result.structuredContent.info_url, "https://prosode.dev");
+
+console.log("ALL 17 LATE-2026 MCP + 1-TO-1 TRANSLATOR + REVISE_IN_VOICE + OPENAI COMMERCE TESTS PASSED");

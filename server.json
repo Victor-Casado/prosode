@@ -1,0 +1,18 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.jordan-gibbs/prosode",
+  "title": "Prosode",
+  "description": "Train private writing-style LoRAs on 20-200 real samples and render drafts in your own voice over MCP.",
+  "version": "0.4.0",
+  "websiteUrl": "https://prosode.dev",
+  "repository": {
+    "url": "https://github.com/jordan-gibbs/prosode",
+    "source": "github"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://prosode.dev/v1/mcp"
+    }
+  ]
+}
