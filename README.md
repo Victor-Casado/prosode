@@ -8,6 +8,7 @@
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-0E6245?style=flat-square" alt="MIT License" /></a>
   <a href="https://prosode.dev"><img src="https://img.shields.io/badge/hosted%20cloud-prosode.dev-111210?style=flat-square" alt="Hosted Cloud" /></a>
   <a href="https://prosode.dev/v1/mcp"><img src="https://img.shields.io/badge/MCP-Streamable%20HTTP%20%2B%20Stdio-0E6245?style=flat-square" alt="MCP Native" /></a>
+  <a href="https://glama.ai/mcp/connectors/io.github.jordan-gibbs/prosode"><img src="https://glama.ai/mcp/connectors/io.github.jordan-gibbs/prosode/badges/score.svg" alt="Prosode MCP connector on Glama" /></a>
   <a href="./benchmarks/README.md"><img src="https://img.shields.io/badge/Pangram%204.1-100%25%20Human%20Written-0E6245?style=flat-square" alt="Pangram 4.1 100% Human" /></a>
   <a href="https://huggingface.co/Qwen/Qwen3.5-9B-Base"><img src="https://img.shields.io/badge/base-Qwen3.5--9B--Base%20(pre--RLHF)-575A54?style=flat-square" alt="Pure Pre-RLHF Base" /></a>
 </p>
