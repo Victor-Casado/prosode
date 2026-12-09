@@ -1,0 +1,105 @@
+{
+  "dataset": "Prosode Pre-RLHF Voice LoRA Blind Evaluation Suite",
+  "version": "2026-12",
+  "updated_date": "2026-12-09",
+  "publisher": {
+    "name": "Prosode",
+    "legalName": "Thalient Labs Inc.",
+    "url": "https://prosode.dev",
+    "author": "Jordan Gibbs"
+  },
+  "architecture": {
+    "base_model": "Qwen/Qwen3.5-9B-Base",
+    "adapter_type": "Private channel-specific LoRA (pure pre-RLHF base weights)",
+    "training_samples_range": "20-200 real human documents per channel",
+    "typical_training_time_sec": 180,
+    "context_window_tokens": 32768,
+    "inference_pipeline": "Fact extraction / bulleted notes + pre-RLHF voice LoRA rendering + K-anchor faithfulness verification"
+  },
+  "blind_detector_panel": {
+    "scope": "4 trained voices across 8 held-out drafts; zero phrase blacklists, zero post-hoc synonym swaps",
+    "metrics": [
+      {
+        "detector": "Imbue Qwen3-4B Detector (avg AI probability)",
+        "unit": "percent_ai_prob",
+        "direction": "lower_is_more_human",
+        "frontier_rlhf_drafts": 88.1,
+        "prosode_pre_rlhf_lora": 24.9,
+        "individual_voice_range": "5.6% to 12.4% on best voices"
+      },
+      {
+        "detector": "Fast-DetectGPT Curvature",
+        "unit": "z_curvature",
+        "direction": "closer_to_zero_is_human_band",
+        "frontier_rlhf_drafts": -4.06,
+        "prosode_pre_rlhf_lora": -0.40,
+        "notes": "Shifted from strong machine curvature into human reference band"
+      },
+      {
+        "detector": "Binoculars Cross-Perplexity",
+        "unit": "ratio",
+        "direction": "lower_is_more_human",
+        "frontier_rlhf_drafts": 1.224,
+        "prosode_pre_rlhf_lora": 0.985
+      }
+    ]
+  },
+  "live_pangram_4_1_checks": [
+    {
+      "sample": "204-word technical essay",
+      "detector": "Pangram 4.1",
+      "human_score_pct": 100
+    },
+    {
+      "sample": "Blunt founder memo",
+      "detector": "Pangram 4.1",
+      "human_score_pct": 83
+    }
+  ],
+  "slop_and_faithfulness_audit": {
+    "slop_benchmark_tool": "sam-paech/slop-score",
+    "marketing_benchmark_cases": 10,
+    "metrics": [
+      {
+        "metric": "Corpus slop score",
+        "baseline_frontier": 27.1,
+        "prosode_pre_rlhf_lora": 17.1,
+        "change_pct": -36.9
+      },
+      {
+        "metric": "Mean slop score per draft",
+        "baseline_frontier": 12.2,
+        "prosode_pre_rlhf_lora": 7.4,
+        "change_pct": -39.3
+      },
+      {
+        "metric": "Mechanical AI vocabulary reduction",
+        "reduction_pct": 67.0
+      },
+      {
+        "metric": "Em-dash count across benchmark set",
+        "baseline_frontier": 3,
+        "prosode_pre_rlhf_lora": 0
+      },
+      {
+        "metric": "Negation-contrast constructions ('not just X, it's Y')",
+        "prosode_pre_rlhf_lora": 0
+      },
+      {
+        "metric": "Extracted facts preserved (held-out voice benchmark)",
+        "preserved": 39,
+        "total": 40,
+        "retention_pct": 97.5
+      },
+      {
+        "metric": "Average anchor recall",
+        "recall_pct": 95.0
+      },
+      {
+        "metric": "4-gram overlap against starting draft",
+        "overlap_pct": 2.2,
+        "interpretation": "Fresh sentence construction rather than shallow paraphrasing"
+      }
+    ]
+  }
+}

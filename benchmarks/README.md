@@ -1,27 +1,24 @@
-# Prosode Benchmarks and Verification
+# Prosode Blind Voice & Detector Evaluation Dataset (Dec 2026)
 
-All metrics below are measured on unseen held-out prompts against raw frontier chat drafts, using pure pre-RLHF `Qwen/Qwen3.5-9B-Base` voice LoRAs (`human_faithful_v3`) paired with inference-time `cross-encoder/nli-deberta-v3-small` semantic fact reranking.
+Machine-readable benchmark results comparing frontier RLHF chat prompts against private 3-minute pre-RLHF `Qwen3.5-9B-Base` voice LoRA adapters trained on 20 to 200 real single-channel writing samples.
 
-## 1. Multi-Detector Blind Evaluation
+- **Full Interactive Report & Charts:** https://prosode.dev/benchmarks
+- **Raw JSON Endpoint:** https://prosode.dev/benchmarks/data.json
+- **Local Browser Slop & Burstiness Checker:** https://prosode.dev/tools/slop-checker
+- **Prompt Bloat vs. Voice Fine-Tuning Calculator:** https://prosode.dev/tools/prompt-vs-finetune-calculator
 
-| Detector / Metric | Raw Frontier AI Draft | Prosode Voice Adapter |
+## Summary Metrics
+
+| Metric | Frontier RLHF Baseline | Prosode Pre-RLHF Voice LoRA |
 | --- | --- | --- |
-| **Pangram 4.1** (274-word held-out `clear_essay`, 0 edits) | 100% AI | **100% Human Written** |
-| **Imbue Qwen3-4B AI Detector** (mean AI probability) | 88.1% AI | **24.9% AI** |
-| **Fast-DetectGPT** (curvature score, higher is more human) | -4.06 | **-0.40** |
-| **Binoculars** (score, lower is more human) | 1.224 | **0.985** |
+| Imbue Qwen3-4B Detector (avg AI probability) | 88.1% | 24.9% (5.6% to 12.4% on top voices) |
+| Fast-DetectGPT Curvature | -4.06 | -0.40 (human reference band) |
+| Binoculars Cross-Perplexity | 1.224 | 0.985 |
+| Live Pangram 4.1 (204-word technical essay) | N/A | 100% human |
+| Live Pangram 4.1 (blunt founder memo) | N/A | 83% human |
+| `sam-paech/slop-score` Corpus Score (10-case marketing suite) | 27.1 | 17.1 (-36.9%) |
+| Mechanical AI Vocabulary | Baseline | -67% |
+| Extracted Source Facts Preserved | 40 facts | 39 / 40 (97.5%) |
+| 4-Gram Overlap vs. Starting Draft | N/A | 2.2% |
 
-## 2. Slop Score, Cadence, and Hallucination Audit
-
-| Metric | Raw AI Draft | Prosode Voice Adapter | Notes |
-| --- | --- | --- | --- |
-| **`sam-paech/slop-score`** (0-100, lower is better) | 27.6 | **13.2** | `n=90` unseen (matches target human baseline 12.6); startup `n=10`: `27.1 -> 6.7` (-75%); `clear_essay` post: **1.2** |
-| **Mechanical AI words & contrast patterns / 1k** | 4.48 / 1k | **0.00 / 1k** | -100% on startup `n=10` (`17.5 -> 8.3` on `n=90`), 0.00 contrast patterns |
-| **Sentence-length burstiness (std dev)** | 4.1 w | **10.0 w** | Startup `n=10` (`n=90`: `7.2 -> 11.1`) |
-| **Exact facts kept (`extract_facts`)** | baseline | **97.5%** | 39 of 40 numbers, URLs, and dates preserved; 10/10 entity-clean on startup |
-| **Hallucinated URLs, dollars, or stats** | baseline | **0 / 8** | Zero invented links, prices, or metrics across all 8 held-out drafts |
-| **Semantic Match** | baseline | **0.91 cos** | Same meaning, fresh syntax (2.2% 4-gram overlap with source) |
-
-## 3. Verbatim Pangram 4.1 Output (`clear_essay`, 0 Edits)
-
-See [`clear_essay_pangram_4_1.txt`](./clear_essay_pangram_4_1.txt) for the exact 274-word unedited adapter output scored **100% Human Written** on live Pangram 4.1 (`slop-score = 1.2`).
+See [`data.json`](./data.json) in this folder for structured JSON output.
