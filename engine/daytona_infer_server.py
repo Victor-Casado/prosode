@@ -415,6 +415,9 @@ class DaytonaInferenceEngine:
         self._loaded_peft_adapters: set[str] = set()
         self._served_requests = 0
         self._startup_ms: float | None = None
+        # llama.cpp backend: a running llama-server with the 4-bit base model and voices as GGUF LoRAs
+        self.llamacpp_url = os.environ.get("PROSODE_LLAMACPP_URL", "http://127.0.0.1:8080").rstrip("/")
+        self._llamacpp_lora_ids: dict[str, int] = {}
         # Lightweight GPU-batched NLI Semantic Faithfulness Reranker (~288MB VRAM, ~10-20ms)
         self.enable_nli_guard = (
             os.environ.get("PROSODE_ENABLE_NLI_GUARD", "true").strip().lower() not in ("0", "false", "no")
@@ -429,7 +432,7 @@ class DaytonaInferenceEngine:
 
     @property
     def ready(self) -> bool:
-        return self.backend in ("vllm", "transformers")
+        return self.backend in ("vllm", "transformers", "llamacpp")
 
     @property
     def nli_ready(self) -> bool:
@@ -682,6 +685,17 @@ class DaytonaInferenceEngine:
             ban_tier1_words=False,
             damp_strength=0.0,  # Law 4: NO AntiPeak distortion
         )
+
+        if self.preferred_backend == "llamacpp":
+            self._refresh_llamacpp_loras_sync(wait_s=120.0)
+            self.backend = "llamacpp"
+            self._startup_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+            print(
+                f"[{SERVICE_NAME}] llama.cpp ready url={self.llamacpp_url} "
+                f"voices={sorted(self._llamacpp_lora_ids)} banned_tokens={len(self.logit_bias)}",
+                flush=True,
+            )
+            return
 
         use_vllm = self.preferred_backend in ("auto", "vllm")
         if use_vllm:
@@ -943,6 +957,90 @@ class DaytonaInferenceEngine:
         )
         return candidates, in_len, completion_tokens, curv_scores
 
+    def _refresh_llamacpp_loras_sync(self, wait_s: float = 0.0) -> None:
+        """Map voice folder names to llama-server LoRA ids (started with --lora <voice>/adapter.gguf)."""
+        import httpx
+
+        deadline = time.monotonic() + wait_s
+        while True:
+            try:
+                if httpx.get(f"{self.llamacpp_url}/health", timeout=5.0).status_code == 200:
+                    break
+            except httpx.HTTPError:
+                pass
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"llama-server is not reachable at {self.llamacpp_url}")
+            time.sleep(2.0)
+        adapters = httpx.get(f"{self.llamacpp_url}/lora-adapters", timeout=10.0).json()
+        ids: dict[str, int] = {}
+        for a in adapters:
+            parts = str(a.get("path") or "").replace("\\", "/").rsplit("/", 2)
+            if len(parts) >= 2:
+                ids[parts[-2]] = int(a["id"])
+        self._llamacpp_lora_ids = ids
+
+    def _llamacpp_lora_id(self, adapter_dir: Path) -> int:
+        name = Path(adapter_dir).name
+        if name not in self._llamacpp_lora_ids:
+            self._refresh_llamacpp_loras_sync()
+        if name not in self._llamacpp_lora_ids:
+            raise RuntimeError(
+                f"Voice '{name}' is not loaded in llama-server. Convert it to {name}/adapter.gguf "
+                "and restart llama-server so it loads the new adapter."
+            )
+        return self._llamacpp_lora_ids[name]
+
+    async def _generate_llamacpp(
+        self,
+        *,
+        prompt: str,
+        adapter_dir: Path | None,
+        max_tokens: int,
+        temperature: float,
+        min_p: float,
+        repetition_penalty: float,
+        num_candidates: int,
+        stop_seqs: list[str] | None,
+    ) -> tuple[list[str], int, int, list[float] | None]:
+        import httpx
+
+        chosen = await asyncio.to_thread(self._llamacpp_lora_id, adapter_dir) if adapter_dir is not None else None
+        # Name every loaded voice: llama-server applies all of them at full scale when the list is empty
+        lora = [{"id": i, "scale": 1.0 if i == chosen else 0.0} for i in sorted(set(self._llamacpp_lora_ids.values()))]
+        payload: dict[str, Any] = {
+            "prompt": prompt,
+            "n_predict": max_tokens,
+            "temperature": temperature,
+            "min_p": min_p,
+            # Same order as the transformers path: penalty over the whole sequence, then temperature, then min_p
+            "repeat_penalty": repetition_penalty,
+            "repeat_last_n": 32768,  # whole sequence; llama-server rejects -1
+            "samplers": ["penalties", "temperature", "min_p"],
+            "logit_bias": [[tid, bias] for tid, bias in self.logit_bias.items()],
+            "stop": list(stop_seqs or []),
+            "n_probs": 1,
+            "cache_prompt": True,
+            "lora": lora,
+        }
+        async with httpx.AsyncClient(timeout=600.0) as client:
+
+            async def one_candidate() -> dict[str, Any]:
+                seed = int.from_bytes(os.urandom(4), "little") & 0x7FFFFFFF
+                resp = await client.post(f"{self.llamacpp_url}/completion", json={**payload, "seed": seed})
+                resp.raise_for_status()
+                return resp.json()
+
+            results = await asyncio.gather(*(one_candidate() for _ in range(num_candidates)))
+
+        candidates = [str(r.get("content") or "") for r in results]
+        ppls: list[float] = []
+        for r in results:
+            lps = [float(p["logprob"]) for p in (r.get("completion_probabilities") or []) if "logprob" in p]
+            ppls.append(math.exp(min(20.0, max(-20.0, -sum(lps) / len(lps)))) if len(lps) >= 10 else 0.0)
+        prompt_tokens = int(results[0].get("tokens_evaluated") or 0) if results else 0
+        completion_tokens = sum(int(r.get("tokens_predicted") or 0) for r in results)
+        return candidates, prompt_tokens, completion_tokens, (ppls if any(p > 0 for p in ppls) else None)
+
     async def _run_raw_generation(
         self,
         *,
@@ -1008,6 +1106,18 @@ class DaytonaInferenceEngine:
                 cand_ppls = ppls_tmp
             prompt_tokens = len(getattr(final_output, "prompt_token_ids", None) or []) or budget_info["prompt_tokens_est"]
             completion_tokens = sum(len(getattr(o, "token_ids", None) or []) for o in final_output.outputs)
+        elif self.backend == "llamacpp":
+            raw_candidates, prompt_tokens, completion_tokens, cand_ppls = await self._generate_llamacpp(
+                prompt=safe_prompt,
+                adapter_dir=adapter_dir,
+                max_tokens=eff_max_tokens,
+                temperature=temperature,
+                min_p=min_p,
+                repetition_penalty=repetition_penalty,
+                num_candidates=k,
+                stop_seqs=stop_seqs,
+            )
+            prompt_tokens = prompt_tokens or budget_info["prompt_tokens_est"]
         else:
             adapter_name = f"adp_{self._get_lora_int_id(adapter_key or adapter_url or voice_id)}"
             raw_candidates, prompt_tokens, completion_tokens, cand_logit_scores = await asyncio.to_thread(
@@ -1130,7 +1240,7 @@ class DaytonaInferenceEngine:
             stop_seqs = base_stops
 
         eff_num_candidates = int(num_candidates)
-        if self.backend != "vllm" and resolved_tw >= 140:
+        if self.backend not in ("vllm", "llamacpp") and resolved_tw >= 140:
             eff_num_candidates = min(eff_num_candidates, 4)
 
         safe_prompt, budget_info = enforce_context_budget(
@@ -1207,7 +1317,7 @@ class DaytonaInferenceEngine:
                     tokenizer=self.tokenizer,
                     truncate_context=truncate_context,
                 )
-                retry_k = max(eff_num_candidates, 6) if self.backend == "vllm" else eff_num_candidates
+                retry_k = max(eff_num_candidates, 6) if self.backend in ("vllm", "llamacpp") else eff_num_candidates
                 r_cands, r_pt, r_ct, r_ppls, r_logits = await self._run_raw_generation(
                     safe_prompt=safe_retry_prompt,
                     budget_info=retry_budget,
@@ -1438,7 +1548,7 @@ class DaytonaInferenceEngine:
             span_forbidden = list(span_struct.get("forbidden_terms") or [])
             span_stops = list(TRANSLATION_STOP_SEQUENCES)
             eff_num_candidates = int(num_candidates)
-            if self.backend != "vllm" and span_tw >= 140:
+            if self.backend not in ("vllm", "llamacpp") and span_tw >= 140:
                 eff_num_candidates = min(eff_num_candidates, 4)
 
             safe_prompt, budget_info = enforce_context_budget(
@@ -1510,7 +1620,7 @@ class DaytonaInferenceEngine:
                     tokenizer=self.tokenizer,
                     truncate_context=truncate_context,
                 )
-                retry_k = max(eff_num_candidates, 6) if self.backend == "vllm" else eff_num_candidates
+                retry_k = max(eff_num_candidates, 6) if self.backend in ("vllm", "llamacpp") else eff_num_candidates
                 r_cands, r_pt, r_ct, r_ppls, r_logits = await self._run_raw_generation(
                     safe_prompt=safe_retry_prompt,
                     budget_info=retry_budget,
