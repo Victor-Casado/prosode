@@ -47,6 +47,12 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+if sys.platform == "win32":
+    try:  # On Windows, pyarrow (used by datasets) segfaults if its DLLs load after torch's
+        import pyarrow  # noqa: F401
+    except ImportError:
+        pass
+
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
@@ -73,6 +79,8 @@ DEFAULT_PRE2022_R2_KEY = "cache/pre2022_foundation_v3.jsonl"
 DEFAULT_LOCAL_CACHE = Path(os.environ.get("PROSODE_CACHE_DIR", "/tmp/prosode_cache"))
 DEFAULT_DAYTONA_API_URL = "https://app.daytona.io/api"
 DEFAULT_MAX_SEQ_LEN = 832
+# 8 GB GPUs: 4-bit models, small extraction batches, one training sample at a time
+LOW_VRAM = os.environ.get("PROSODE_LOW_VRAM", "").strip().lower() in ("1", "true", "yes")
 
 
 # ==============================================================================
@@ -131,6 +139,65 @@ def load_pure_base_lm(model_id: str, device_map: str = "auto") -> tuple[Any, boo
         trust_remote_code=True,
     )
     return model, is_mm
+
+
+def _low_vram_4bit_config(quantize_lm_head: bool) -> Any:
+    import torch
+    from transformers import BitsAndBytesConfig
+
+    kwargs: dict[str, Any] = {
+        "load_in_4bit": True,
+        "bnb_4bit_quant_type": "nf4",
+        "bnb_4bit_compute_dtype": torch.bfloat16,
+        "bnb_4bit_use_double_quant": True,
+    }
+    if quantize_lm_head:
+        # Replacing bitsandbytes' default skip list is what lets lm_head go 4-bit too
+        kwargs["llm_int8_skip_modules"] = ["visual", "vision", "merger"]
+    return BitsAndBytesConfig(**kwargs)
+
+
+def load_pure_base_lm_low_vram(model_id: str) -> tuple[Any, Any]:
+    """Load the text model in 4-bit and move its input vocabulary table to CPU RAM.
+
+    Returns (model, cpu_embedding_table). Callers look tokens up in the table and pass inputs_embeds.
+    Peaks at about 7.2 GB on the GPU for 832-token samples with Qwen3.5-9B-Base.
+    """
+    import torch
+    from transformers import AutoModelForCausalLM
+
+    apply_runtime_shims()
+    validate_pure_base_model(model_id)
+    model = AutoModelForCausalLM.from_pretrained(
+        model_id,
+        dtype=torch.bfloat16,
+        device_map={"": 0},
+        quantization_config=_low_vram_4bit_config(quantize_lm_head=True),
+        trust_remote_code=True,
+    )
+    emb = model.get_input_embeddings()
+    cpu_embed = emb.weight.detach().to("cpu")
+    emb.weight = torch.nn.Parameter(torch.empty(0, device=emb.weight.device), requires_grad=False)
+    _free_gpu()
+    return model, cpu_embed
+
+
+def match_multimodal_adapter_keys(adapter_dir: Path, model_id: str) -> None:
+    """Rename a text-only adapter's keys to the layout the multimodal class uses (model.language_model.layers.*).
+
+    The low-VRAM path trains on the text-only class, but the other backends load the multimodal one,
+    and PEFT silently skips keys that don't match.
+    """
+    from safetensors.torch import load_file, save_file
+    from transformers import AutoConfig
+
+    archs = getattr(AutoConfig.from_pretrained(model_id, trust_remote_code=True), "architectures", None) or []
+    if not any("ConditionalGeneration" in a or "ImageTextToText" in a for a in archs):
+        return
+    path = adapter_dir / "adapter_model.safetensors"
+    old, new = "base_model.model.model.layers.", "base_model.model.model.language_model.layers."
+    tensors = {(new + k[len(old):] if k.startswith(old) else k): v for k, v in load_file(str(path)).items()}
+    save_file(tensors, str(path), metadata={"format": "pt"})
 
 
 def _free_gpu() -> None:
@@ -439,12 +506,11 @@ def extract_choppy_lossless_notes_gpu(
     tok.padding_side = "left"
     if tok.pad_token is None:
         tok.pad_token = tok.eos_token
-    mdl = AutoModelForCausalLM.from_pretrained(
-        NOTE_EXTRACTOR_MODEL,
-        dtype=torch.bfloat16,
-        device_map="auto",
-        trust_remote_code=True,
-    ).eval()
+    load_kwargs: dict[str, Any] = {"dtype": torch.bfloat16, "device_map": "auto", "trust_remote_code": True}
+    if LOW_VRAM:
+        load_kwargs.update(device_map={"": 0}, quantization_config=_low_vram_4bit_config(quantize_lm_head=False))
+        batch_size = min(batch_size, 16)
+    mdl = AutoModelForCausalLM.from_pretrained(NOTE_EXTRACTOR_MODEL, **load_kwargs).eval()
 
     jobs: list[tuple[str, str, int]] = []
     for t in texts:
@@ -715,7 +781,12 @@ def run_training_job(job: dict[str, Any]) -> dict[str, Any]:
             if any(x != -100 for x in labels):
                 encoded.append((ids, labels))
 
-        model, is_mm = load_pure_base_lm(base_model, device_map="auto")
+        cpu_embed = None
+        if LOW_VRAM:
+            model, cpu_embed = load_pure_base_lm_low_vram(base_model)
+            is_mm = False
+        else:
+            model, is_mm = load_pure_base_lm(base_model, device_map="auto")
         model.config.use_cache = False
         model.gradient_checkpointing_enable()
         if hasattr(model, "enable_input_require_grads"):
@@ -737,7 +808,7 @@ def run_training_job(job: dict[str, Any]) -> dict[str, Any]:
 
         model = get_peft_model(model, LoraConfig(**lora_kwargs))
         optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01)
-        bsz, grad_accum = 8, 2
+        bsz, grad_accum = (1, 16) if LOW_VRAM else (8, 2)  # same 16 samples per optimizer step
         total_steps = max(math.ceil(len(encoded) / (bsz * grad_accum)) * epochs, 1)
         scheduler = get_cosine_schedule_with_warmup(optimizer, int(0.08 * total_steps), total_steps)
 
@@ -761,7 +832,11 @@ def run_training_job(job: dict[str, Any]) -> dict[str, Any]:
                     inp[j, :L] = torch.tensor(ids, dtype=torch.long)
                     att[j, :L] = 1
                     lbl[j, :L] = torch.tensor(lb, dtype=torch.long)
-                out = model(input_ids=inp, attention_mask=att, labels=lbl)
+                if cpu_embed is not None:
+                    embeds = cpu_embed[inp.cpu()].to(device).requires_grad_(True)
+                    out = model(inputs_embeds=embeds, attention_mask=att, labels=lbl)
+                else:
+                    out = model(input_ids=inp, attention_mask=att, labels=lbl)
                 lv = float(out.loss.detach().cpu())
                 (out.loss / grad_accum).backward()
                 del out, inp, att, lbl
@@ -783,6 +858,8 @@ def run_training_job(job: dict[str, Any]) -> dict[str, Any]:
 
         adapter_dir.mkdir(parents=True, exist_ok=True)
         model.save_pretrained(str(adapter_dir), safe_serialization=True)
+        if LOW_VRAM:
+            match_multimodal_adapter_keys(adapter_dir, base_model)
         train_secs = round(time.time() - t_train, 1)
 
         del model, optimizer, scheduler, tok
