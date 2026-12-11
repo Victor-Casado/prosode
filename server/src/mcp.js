@@ -219,7 +219,7 @@ export const MCP_TOOLS = [
         },
         context: {
           type: "string",
-          description: "Optional background context such as a prior email thread, CRM notes, or reference doc (up to 32k tokens).",
+          description: "Optional background context such as a prior email thread, CRM notes, or reference doc (up to 32k tokens). Put the piece's purpose and audience here, not in `notes` or `source_text`.",
         },
         mode: {
           type: "string",

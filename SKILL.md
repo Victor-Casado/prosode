@@ -94,6 +94,7 @@ When the user asks you to write a message to a PM, client, teammate, or prospect
    - Include every exact technical fact, ticket ID, metric, dollar figure, date, URL, and `@handle`.
    - The voice LoRA is a pure pre-RLHF translator; it should never have to guess facts.
 2. **Pass `source_text` to `draft_in_voice`** (plus optional `glossary` for unfamiliar acronyms/product names and optional `context` up to 32k tokens).
+   - Put the piece's purpose and audience in `context`, not `source_text`.
    - Leave `format` as `"auto"` so Prosode matches the shape of your input (short Slack ping, email, reply, or multi-paragraph memo).
    - Under the hood, Prosode strips synthetic phrasing into choppy lossless notes, samples `K=6` candidates from the pure base + LoRA adapter, and reranks them with `cross-encoder/nli-deberta-v3-small` + deterministic anchor verification.
 3. **NEVER rewrite Prosode's output with your own frontier LLM.**
