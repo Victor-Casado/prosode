@@ -178,7 +178,10 @@ def load_pure_base_lm_low_vram(model_id: str) -> tuple[Any, Any]:
     emb = model.get_input_embeddings()
     cpu_embed = emb.weight.detach().to("cpu")
     emb.weight = torch.nn.Parameter(torch.empty(0, device=emb.weight.device), requires_grad=False)
+    # Quantizing while loading leaves ~2 GB of the card fragmented; a round trip through RAM packs it back
+    model.to("cpu")
     _free_gpu()
+    model.to("cuda")
     return model, cpu_embed
 
 
@@ -834,12 +837,18 @@ def run_training_job(job: dict[str, Any]) -> dict[str, Any]:
                     lbl[j, :L] = torch.tensor(lb, dtype=torch.long)
                 if cpu_embed is not None:
                     embeds = cpu_embed[inp.cpu()].to(device).requires_grad_(True)
-                    out = model(inputs_embeds=embeds, attention_mask=att, labels=lbl)
+                    # Vocabulary logits only where there are labels (batch size is 1 here), not over the prompt
+                    keep = (lbl[0, 1:] != -100).nonzero().squeeze(1)
+                    out = model(inputs_embeds=embeds, attention_mask=att, logits_to_keep=keep)
+                    loss = torch.nn.functional.cross_entropy(out.logits[0].float(), lbl[0, keep + 1])
                 else:
                     out = model(input_ids=inp, attention_mask=att, labels=lbl)
-                lv = float(out.loss.detach().cpu())
-                (out.loss / grad_accum).backward()
-                del out, inp, att, lbl
+                    loss = out.loss
+                lv = float(loss.detach().cpu())
+                (loss / grad_accum).backward()
+                del out, loss, inp, att, lbl
+                if cpu_embed is not None:
+                    torch.cuda.empty_cache()  # hand cached blocks back so other apps on an 8 GB card keep their VRAM
                 running_loss += lv
                 nb += 1
                 if (bi + 1) % grad_accum == 0 or (bi + 1) == len(batches):
