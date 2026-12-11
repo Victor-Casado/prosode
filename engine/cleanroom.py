@@ -857,7 +857,7 @@ def strip_prose_to_choppy_notes(source_text: str, max_bullets: int | None = None
     Adapts naturally to input length and structure with zero arbitrary 8-bullet truncation:
     - Ultra-short inputs (taglines, titles, subtitles <= 14 words) stay as a crisp 1-line note.
     - Explicit bulleted lists preserve all user bullets verbatim (with anchor safety net).
-    - Longer prose scales dynamically with word count so trailing facts are never silently dropped.
+    - Longer prose keeps every clause unless the caller passes max_bullets, so trailing facts are never silently dropped.
     """
     cleaned = detox_dashes_and_quotes(source_text or "").strip()
     if not cleaned:
@@ -923,8 +923,8 @@ def strip_prose_to_choppy_notes(source_text: str, max_bullets: int | None = None
         else:
             bullets.append(f"- {c}")
 
-    # Notes average under 11 words per fact, so a cap from word count cut off their last facts
-    dyn_cap = max_bullets if (max_bullets is not None and max_bullets > 0) else 36
+    # No default cap, like bulleted notes: a cap cut off the last facts of long notes
+    dyn_cap = max_bullets if (max_bullets is not None and max_bullets > 0) else None
     raw_notes = "\n".join(bullets[:dyn_cap]) if bullets else f"- {cleaned[:160]}"
     return ensure_anchors_in_notes(cleaned, raw_notes, max_bullets=dyn_cap)
 
