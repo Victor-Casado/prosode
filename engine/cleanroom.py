@@ -923,7 +923,8 @@ def strip_prose_to_choppy_notes(source_text: str, max_bullets: int | None = None
         else:
             bullets.append(f"- {c}")
 
-    dyn_cap = max_bullets if (max_bullets is not None and max_bullets > 0) else max(8, min(36, math.ceil(total_words / 11)))
+    # Notes average under 11 words per fact, so a cap from word count cut off their last facts
+    dyn_cap = max_bullets if (max_bullets is not None and max_bullets > 0) else 36
     raw_notes = "\n".join(bullets[:dyn_cap]) if bullets else f"- {cleaned[:160]}"
     return ensure_anchors_in_notes(cleaned, raw_notes, max_bullets=dyn_cap)
 
