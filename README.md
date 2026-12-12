@@ -9,6 +9,7 @@
   <a href="https://prosode.dev"><img src="https://img.shields.io/badge/hosted%20cloud-prosode.dev-111210?style=flat-square" alt="Hosted Cloud" /></a>
   <a href="https://prosode.dev/v1/mcp"><img src="https://img.shields.io/badge/MCP-Streamable%20HTTP%20%2B%20Stdio-0E6245?style=flat-square" alt="MCP Native" /></a>
   <a href="https://glama.ai/mcp/connectors/io.github.jordan-gibbs/prosode"><img src="https://glama.ai/mcp/connectors/io.github.jordan-gibbs/prosode/badges/score.svg" alt="Prosode MCP connector on Glama" /></a>
+  <a href="https://www.tensorblock.co/mcp/servers/github-jordan-gibbs-prosode-d7259e3d"><img src="https://mcp-index.tensorblock.co/v1/servers/github-jordan-gibbs-prosode-d7259e3d/badge.svg" alt="Indexed on TensorBlock MCP Index" /></a>
   <a href="./benchmarks/README.md"><img src="https://img.shields.io/badge/Pangram%204.1-100%25%20Human%20Written-0E6245?style=flat-square" alt="Pangram 4.1 100% Human" /></a>
   <a href="https://huggingface.co/Qwen/Qwen3.5-9B-Base"><img src="https://img.shields.io/badge/base-Qwen3.5--9B--Base%20(pre--RLHF)-575A54?style=flat-square" alt="Pure Pre-RLHF Base" /></a>
 </p>
@@ -33,12 +34,13 @@ claude mcp add --transport http prosode https://prosode.dev/v1/mcp
 
 # Codex CLI
 codex mcp add prosode --url https://prosode.dev/v1/mcp
+codex mcp login prosode
 
 # Gemini CLI
 gemini extensions install https://github.com/jordan-gibbs/prosode
 ```
 
-For **Cursor**, **Windsurf**, or **Cline**, drop [`.mcp.json`](./.mcp.json) into your workspace (or point your MCP client at `https://prosode.dev/v1/mcp`).
+For **T3 Code** (Settings / MCP Gateway), **Claude** (Settings -> Connectors -> Add custom connector), **Cursor**, **Windsurf**, or **Cline**, point your MCP client at `https://prosode.dev/v1/mcp` or drop [`.mcp.json`](./.mcp.json) into your workspace.
 
 ## Agent-Driven Setup
 
@@ -89,7 +91,7 @@ We train a LoRA adapter (`r=32`, `alpha=64`) on pure pre-RLHF `Qwen/Qwen3.5-9B-B
 
 Full numbers and the verbatim 274-word output scored **100% Human Written** on Pangram 4.1 (`slop-score = 1.2`, 0 edits) live in [`benchmarks/README.md`](./benchmarks/README.md) and [`benchmarks/clear_essay_pangram_4_1.txt`](./benchmarks/clear_essay_pangram_4_1.txt).
 
-**Live Tools & Reports:** [Interactive Benchmarks](https://prosode.dev/benchmarks) | [Free Browser Slop Checker](https://prosode.dev/tools/slop-checker) | [Prompt vs. Fine-Tune Calculator](https://prosode.dev/tools/prompt-vs-finetune-calculator)
+**Live Tools & Reports:** [Interactive Benchmarks](https://prosode.dev/benchmarks) | [Free Browser Slop Checker](https://prosode.dev/tools/slop-checker) | [Prompt vs. Fine-Tune Calculator](https://prosode.dev/tools/prompt-vs-finetune-calculator) | [Hugging Face Dataset](https://huggingface.co/datasets/polonuim210/prosode-pre-rlhf-voice-lora-eval)
 
 ## Self-Hosting
 
