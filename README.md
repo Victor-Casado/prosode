@@ -136,6 +136,29 @@ python engine/prosode_cli.py draft --adapter ./adapters/my_style --text "PR #412
 
 For local stdio MCP configs see [`mcp/claude-code.md`](./mcp/claude-code.md). For the full multi-tenant Cloudflare Worker + D1 + R2 + OAuth 2.1 control plane and `/app` Studio UI, see [`server/SECRETS_CHECKLIST.md`](./server/SECRETS_CHECKLIST.md).
 
+### Low-VRAM (8GB+ GPU)
+
+`--backend llamacpp` and `--low-vram` are experimental. So far they've been tested on one card, an RTX 4060 Laptop GPU (8 GB), under Windows with llama.cpp in WSL.
+
+Drafting sends the 6 candidates to [llama.cpp](https://github.com/ggml-org/llama.cpp)'s `llama-server`, which holds a 4-bit GGUF of the base model (about 6.5 GB) and loads every voice as a GGUF LoRA. Each draft took 12 to 38 s on the RTX 4060. Training runs a 4-bit QLoRA that holds about 4.7 GB between steps, and voices of 77 to 95 samples took 1.4 to 2.9 hours each.
+
+```bash
+pip install bitsandbytes
+
+# Train in 4-bit, then write ./adapters/my_style/adapter.gguf with llama.cpp's converter
+python engine/prosode_cli.py train --voice my_style --samples samples.jsonl --output ./adapters/my_style \
+  --low-vram --gguf --llamacpp-dir /path/to/llama.cpp
+# For a voice trained earlier: python engine/prosode_cli.py to-gguf ./adapters/my_style --llamacpp-dir /path/to/llama.cpp
+
+# Start llama-server with a 4-bit GGUF of the base and every voice in ./adapters
+LLAMA_SERVER=/path/to/llama-server engine/llamacpp_serve.sh qwen3.5-9b-base-Q4_K_M.gguf ./adapters
+
+# Serve against llama-server, then draft as above
+python engine/prosode_cli.py serve --port 8000 --backend llamacpp
+```
+
+Make the 4-bit base once with llama.cpp's `convert_hf_to_gguf.py`, then `llama-quantize <bf16.gguf> <out.gguf> Q4_K_M`. Restart llama-server after adding a voice so it loads the new `adapter.gguf`.
+
 ## Hosted Option
 
 The full stack is MIT open source so you can audit every file or self-host on your own CUDA GPU.
