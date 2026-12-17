@@ -48,6 +48,12 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+if sys.platform == "win32":
+    try:  # On Windows, pyarrow (used by datasets) segfaults if its DLLs load after torch's
+        import pyarrow  # noqa: F401
+    except ImportError:
+        pass
+
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
@@ -80,6 +86,8 @@ DEFAULT_PRE2022_R2_KEY = "cache/pre2022_foundation_v3.jsonl"
 DEFAULT_LOCAL_CACHE = Path(os.environ.get("PROSODE_CACHE_DIR", "/tmp/prosode_cache"))
 DEFAULT_DAYTONA_API_URL = "https://app.daytona.io/api"
 DEFAULT_MAX_SEQ_LEN = 1152
+# 8 GB GPUs: 4-bit models, small extraction batches, one training sample at a time
+LOW_VRAM = os.environ.get("PROSODE_LOW_VRAM", "").strip().lower() in ("1", "true", "yes")
 
 
 # ==============================================================================
@@ -138,6 +146,68 @@ def load_pure_base_lm(model_id: str, device_map: str = "auto") -> tuple[Any, boo
         trust_remote_code=True,
     )
     return model, is_mm
+
+
+def _low_vram_4bit_config(quantize_lm_head: bool) -> Any:
+    import torch
+    from transformers import BitsAndBytesConfig
+
+    kwargs: dict[str, Any] = {
+        "load_in_4bit": True,
+        "bnb_4bit_quant_type": "nf4",
+        "bnb_4bit_compute_dtype": torch.bfloat16,
+        "bnb_4bit_use_double_quant": True,
+    }
+    if quantize_lm_head:
+        # Replacing bitsandbytes' default skip list is what lets lm_head go 4-bit too
+        kwargs["llm_int8_skip_modules"] = ["visual", "vision", "merger"]
+    return BitsAndBytesConfig(**kwargs)
+
+
+def load_pure_base_lm_low_vram(model_id: str) -> tuple[Any, Any]:
+    """Load the text model in 4-bit and move its input vocabulary table to CPU RAM.
+
+    Returns (model, cpu_embedding_table). Callers look tokens up in the table and pass inputs_embeds.
+    Peaks at about 7.2 GB on the GPU for 832-token samples with Qwen3.5-9B-Base.
+    """
+    import torch
+    from transformers import AutoModelForCausalLM
+
+    apply_runtime_shims()
+    validate_pure_base_model(model_id)
+    model = AutoModelForCausalLM.from_pretrained(
+        model_id,
+        dtype=torch.bfloat16,
+        device_map={"": 0},
+        quantization_config=_low_vram_4bit_config(quantize_lm_head=True),
+        trust_remote_code=True,
+    )
+    emb = model.get_input_embeddings()
+    cpu_embed = emb.weight.detach().to("cpu")
+    emb.weight = torch.nn.Parameter(torch.empty(0, device=emb.weight.device), requires_grad=False)
+    # Quantizing while loading leaves ~2 GB of the card fragmented; a round trip through RAM packs it back
+    model.to("cpu")
+    _free_gpu()
+    model.to("cuda")
+    return model, cpu_embed
+
+
+def match_multimodal_adapter_keys(adapter_dir: Path, model_id: str) -> None:
+    """Rename a text-only adapter's keys to the layout the multimodal class uses (model.language_model.layers.*).
+
+    The low-VRAM path trains on the text-only class, but the other backends load the multimodal one,
+    and PEFT silently skips keys that don't match.
+    """
+    from safetensors.torch import load_file, save_file
+    from transformers import AutoConfig
+
+    archs = getattr(AutoConfig.from_pretrained(model_id, trust_remote_code=True), "architectures", None) or []
+    if not any("ConditionalGeneration" in a or "ImageTextToText" in a for a in archs):
+        return
+    path = adapter_dir / "adapter_model.safetensors"
+    old, new = "base_model.model.model.layers.", "base_model.model.model.language_model.layers."
+    tensors = {(new + k[len(old):] if k.startswith(old) else k): v for k, v in load_file(str(path)).items()}
+    save_file(tensors, str(path), metadata={"format": "pt"})
 
 
 def _free_gpu() -> None:
@@ -446,12 +516,11 @@ def extract_choppy_lossless_notes_gpu(
     tok.padding_side = "left"
     if tok.pad_token is None:
         tok.pad_token = tok.eos_token
-    mdl = AutoModelForCausalLM.from_pretrained(
-        NOTE_EXTRACTOR_MODEL,
-        dtype=torch.bfloat16,
-        device_map="auto",
-        trust_remote_code=True,
-    ).eval()
+    load_kwargs: dict[str, Any] = {"dtype": torch.bfloat16, "device_map": "auto", "trust_remote_code": True}
+    if LOW_VRAM:
+        load_kwargs.update(device_map={"": 0}, quantization_config=_low_vram_4bit_config(quantize_lm_head=False))
+        batch_size = min(batch_size, 16)
+    mdl = AutoModelForCausalLM.from_pretrained(NOTE_EXTRACTOR_MODEL, **load_kwargs).eval()
 
     jobs: list[tuple[str, str, int]] = []
     for t in texts:
@@ -1720,12 +1789,11 @@ def extract_notes_and_distill_playbook_gpu(
     tok.padding_side = "left"
     if tok.pad_token is None:
         tok.pad_token = tok.eos_token
-    mdl = AutoModelForCausalLM.from_pretrained(
-        NOTE_EXTRACTOR_MODEL,
-        dtype=torch.bfloat16,
-        device_map="auto",
-        trust_remote_code=True,
-    ).eval()
+    load_kwargs: dict[str, Any] = {"dtype": torch.bfloat16, "device_map": "auto", "trust_remote_code": True}
+    if LOW_VRAM:
+        load_kwargs.update(device_map={"": 0}, quantization_config=_low_vram_4bit_config(quantize_lm_head=False))
+        batch_size = min(batch_size, 16)
+    mdl = AutoModelForCausalLM.from_pretrained(NOTE_EXTRACTOR_MODEL, **load_kwargs).eval()
 
     jobs: list[tuple[str, str, int]] = []
     for t in texts:
@@ -2058,7 +2126,7 @@ def run_training_job(job: dict[str, Any]) -> dict[str, Any]:
     weight_decay = float(job.get("weight_decay", 0.02))
     explicit_epochs = int(job["epochs"]) if job.get("epochs") is not None else None
     explicit_lr = float(job["learning_rate"]) if job.get("learning_rate") is not None else None
-    max_seq_len = int(job.get("max_seq_len", DEFAULT_MAX_SEQ_LEN))
+    max_seq_len = int(job.get("max_seq_len", 832 if LOW_VRAM else DEFAULT_MAX_SEQ_LEN))
     seed = int(job.get("seed", 2026))
     n_cc = int(job.get("pre2022_cc", 0))
     n_c4 = int(job.get("pre2022_c4", 0))
@@ -2134,6 +2202,9 @@ def run_training_job(job: dict[str, Any]) -> dict[str, Any]:
         schedule = pool_info["schedule"]
         bsz = schedule["bsz"]
         grad_accum = schedule["grad_accum"]
+        if LOW_VRAM:
+            # One sample at a time on an 8 GB GPU while preserving the exact V2 eff_bsz & step budget
+            bsz, grad_accum = 1, int(schedule["eff_bsz"])
         epochs = schedule["epochs"]
         target_steps = schedule["target_steps"]
         pool_repeat = schedule["pool_repeat"]
@@ -2200,7 +2271,12 @@ def run_training_job(job: dict[str, Any]) -> dict[str, Any]:
             if any(x != -100 for x in labels):
                 encoded.append((ids, labels))
 
-        model, is_mm = load_pure_base_lm(base_model, device_map="auto")
+        cpu_embed = None
+        if LOW_VRAM:
+            model, cpu_embed = load_pure_base_lm_low_vram(base_model)
+            is_mm = False
+        else:
+            model, is_mm = load_pure_base_lm(base_model, device_map="auto")
         model.config.use_cache = False
         model.gradient_checkpointing_enable()
         if hasattr(model, "enable_input_require_grads"):
@@ -2247,28 +2323,49 @@ def run_training_job(job: dict[str, Any]) -> dict[str, Any]:
                     inp[j, :L] = torch.tensor(ids, dtype=torch.long)
                     att[j, :L] = 1
                     lbl[j, :L] = torch.tensor(lb, dtype=torch.long)
-                out = model(input_ids=inp, attention_mask=att)
-                # Gentle 1.35x opener loss weight on the first 24 target tokens so the LoRA owns Sentence 1
-                # instead of letting Qwen3.5's 2025/2026 web-AI opener prior fire cold after 'Post:\n'.
-                shift_logits = out.logits[:, :-1, :].contiguous()
-                shift_labels = lbl[:, 1:].contiguous()
-                tok_loss = torch.nn.functional.cross_entropy(
-                    shift_logits.view(-1, shift_logits.size(-1)),
-                    shift_labels.view(-1),
-                    ignore_index=-100,
-                    reduction="none",
-                ).view(shift_labels.shape)
-                valid_mask = (shift_labels != -100)
-                target_pos = torch.cumsum(valid_mask.to(torch.long), dim=1)
-                weights = torch.where(
-                    valid_mask & (target_pos <= 24),
-                    torch.tensor(1.35, device=device, dtype=tok_loss.dtype),
-                    valid_mask.to(tok_loss.dtype),
-                )
-                loss = (tok_loss * weights).sum() / weights.sum().clamp_min(1.0)
-                lv = float(loss.detach().cpu())
-                (loss / grad_accum).backward()
-                del out, shift_logits, shift_labels, tok_loss, valid_mask, target_pos, weights, loss, inp, att, lbl
+                if cpu_embed is not None:
+                    embeds = cpu_embed[inp.cpu()].to(device).requires_grad_(True)
+                    # Vocabulary logits only where there are labels (batch size is 1 here), not over the prompt
+                    keep = (lbl[0, 1:] != -100).nonzero().squeeze(1)
+                    out = model(inputs_embeds=embeds, attention_mask=att, logits_to_keep=keep)
+                    tok_loss = torch.nn.functional.cross_entropy(
+                        out.logits[0].float(), lbl[0, keep + 1], reduction="none"
+                    )
+                    # Gentle 1.35x opener loss weight on the first 24 target tokens (matching V2 bf16 path)
+                    target_pos = torch.arange(1, tok_loss.numel() + 1, device=device)
+                    weights = torch.where(
+                        target_pos <= 24,
+                        torch.tensor(1.35, device=device, dtype=tok_loss.dtype),
+                        torch.ones_like(tok_loss),
+                    )
+                    loss = (tok_loss * weights).sum() / weights.sum().clamp_min(1.0)
+                    lv = float(loss.detach().cpu())
+                    (loss / grad_accum).backward()
+                    del out, embeds, keep, tok_loss, target_pos, weights, loss, inp, att, lbl
+                    torch.cuda.empty_cache()  # hand cached blocks back so other apps on an 8 GB card keep their VRAM
+                else:
+                    out = model(input_ids=inp, attention_mask=att)
+                    # Gentle 1.35x opener loss weight on the first 24 target tokens so the LoRA owns Sentence 1
+                    # instead of letting Qwen3.5's 2025/2026 web-AI opener prior fire cold after 'Post:\n'.
+                    shift_logits = out.logits[:, :-1, :].contiguous()
+                    shift_labels = lbl[:, 1:].contiguous()
+                    tok_loss = torch.nn.functional.cross_entropy(
+                        shift_logits.view(-1, shift_logits.size(-1)),
+                        shift_labels.view(-1),
+                        ignore_index=-100,
+                        reduction="none",
+                    ).view(shift_labels.shape)
+                    valid_mask = (shift_labels != -100)
+                    target_pos = torch.cumsum(valid_mask.to(torch.long), dim=1)
+                    weights = torch.where(
+                        valid_mask & (target_pos <= 24),
+                        torch.tensor(1.35, device=device, dtype=tok_loss.dtype),
+                        valid_mask.to(tok_loss.dtype),
+                    )
+                    loss = (tok_loss * weights).sum() / weights.sum().clamp_min(1.0)
+                    lv = float(loss.detach().cpu())
+                    (loss / grad_accum).backward()
+                    del out, shift_logits, shift_labels, tok_loss, valid_mask, target_pos, weights, loss, inp, att, lbl
                 running_loss += lv
                 nb += 1
                 if (bi + 1) % grad_accum == 0 or (bi + 1) == len(batches):
@@ -2305,6 +2402,8 @@ def run_training_job(job: dict[str, Any]) -> dict[str, Any]:
 
         adapter_dir.mkdir(parents=True, exist_ok=True)
         model.save_pretrained(str(adapter_dir), safe_serialization=True)
+        if LOW_VRAM:
+            match_multimodal_adapter_keys(adapter_dir, base_model)
         train_secs = round(time.time() - t_train, 1)
 
         del model, optimizer, scheduler, tok

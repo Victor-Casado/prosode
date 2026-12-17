@@ -105,9 +105,40 @@ def cmd_train(args: argparse.Namespace) -> int:
         "--job-json",
         json.dumps(job, ensure_ascii=False),
     ]
+    env = os.environ.copy()
+    if args.low_vram:
+        env["PROSODE_LOW_VRAM"] = "1"
     print(f"[prosode] Training V2 pure-user voice '{args.voice}' on pre-RLHF {base_model} -> {out_dir}")
-    res = subprocess.run(cmd)
+    res = subprocess.run(cmd, env=env)
+    if res.returncode == 0 and args.gguf:
+        return convert_adapter_to_gguf(out_dir, base_model, args.llamacpp_dir)
     return int(res.returncode)
+
+
+def convert_adapter_to_gguf(adapter_dir: Path, base_model: str, llamacpp_dir: str | None) -> int:
+    """Write <adapter_dir>/adapter.gguf for the llamacpp backend with llama.cpp's own converter."""
+    if not llamacpp_dir:
+        print("Error: pass --llamacpp-dir or set PROSODE_LLAMACPP_DIR to a llama.cpp checkout", file=sys.stderr)
+        return 1
+    from huggingface_hub import snapshot_download
+
+    base_dir = snapshot_download(base_model, allow_patterns=["*.json", "*.txt", "*.jinja"])
+    cmd = [
+        sys.executable,
+        str(Path(llamacpp_dir) / "convert_lora_to_gguf.py"),
+        "--base", base_dir,
+        "--outtype", "f16",
+        "--outfile", str(adapter_dir / "adapter.gguf"),
+        str(adapter_dir),
+    ]
+    return int(subprocess.run(cmd).returncode)
+
+
+def cmd_to_gguf(args: argparse.Namespace) -> int:
+    adapter_dir = Path(args.adapter).resolve()
+    meta_path = adapter_dir / "prosode_meta.json"
+    meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}
+    return convert_adapter_to_gguf(adapter_dir, meta.get("base_model") or args.base_model, args.llamacpp_dir)
 
 
 def cmd_serve(args: argparse.Namespace) -> int:
@@ -117,6 +148,10 @@ def cmd_serve(args: argparse.Namespace) -> int:
     env["PROSODE_BASE_MODEL"] = cleanroom.validate_pure_base_model(args.base_model)
     if args.eager:
         env["PROSODE_EAGER_LOAD"] = "true"
+    if args.backend:
+        env["PROSODE_INFER_BACKEND"] = args.backend
+    if args.llamacpp_url:
+        env["PROSODE_LLAMACPP_URL"] = args.llamacpp_url
     print(f"[prosode] Serving local multi-LoRA inference on http://{args.host}:{args.port}")
     print(f"[prosode] Base model: {env['PROSODE_BASE_MODEL']}")
     print("[prosode] Set PROSODE_INTERNAL_SECRET in your client to authenticate.")
@@ -297,7 +332,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_train.add_argument("--lora-alpha", type=int, default=None, help="Override adaptive V2 LoRA alpha (default: adaptive alpha=64).")
     p_train.add_argument("--epochs", type=int, default=None, help="Override adaptive V2 epoch budget (default: adaptive ~45-62 steps).")
     p_train.add_argument("--lr", type=float, default=None, help="Override adaptive V2 learning rate.")
+    p_train.add_argument("--low-vram", action="store_true", help="Train in 4-bit on an 8 GB GPU (slower).")
+    p_train.add_argument("--gguf", action="store_true", help="Also write adapter.gguf for the llamacpp backend.")
+    p_train.add_argument("--llamacpp-dir", default=os.environ.get("PROSODE_LLAMACPP_DIR"))
     p_train.set_defaults(func=cmd_train)
+
+    p_gguf = sub.add_parser("to-gguf", help="Convert a trained adapter to adapter.gguf for the llamacpp backend.")
+    p_gguf.add_argument("adapter", help="Path to a trained LoRA adapter directory.")
+    p_gguf.add_argument("--base-model", default=cleanroom.DEFAULT_BASE_MODEL)
+    p_gguf.add_argument("--llamacpp-dir", default=os.environ.get("PROSODE_LLAMACPP_DIR"))
+    p_gguf.set_defaults(func=cmd_to_gguf)
 
     p_pb = sub.add_parser("playbook", help="Inspect the auto-distilled V2 Voice Playbook for a trained local adapter.")
     p_pb.add_argument("--adapter", required=True, help="Path to local LoRA adapter directory.")
@@ -310,6 +354,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_serve.add_argument("--base-model", default=cleanroom.DEFAULT_BASE_MODEL)
     p_serve.add_argument("--secret", default=None)
     p_serve.add_argument("--eager", action="store_true", help="Load base model weights immediately at boot.")
+    p_serve.add_argument("--backend", choices=["auto", "vllm", "transformers", "llamacpp"], default=None)
+    p_serve.add_argument("--llamacpp-url", default=None, help="llama-server URL (default http://127.0.0.1:8080).")
     p_serve.set_defaults(func=cmd_serve)
 
     p_draft = sub.add_parser("draft", help="Render choppy notes or translate source text into a trained voice via local server.")
