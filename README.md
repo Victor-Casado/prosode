@@ -1,11 +1,12 @@
 <p align="center">
   <a href="https://prosode.dev">
-    <img src="assets/social-preview.png" alt="Prosode - Private voice LoRAs for your coding agent" width="100%" />
+    <img src="assets/social-preview.png" alt="Prosode - Private writing-style LoRAs for your coding agent" width="100%" />
   </a>
 </p>
 
 <p align="center">
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-0E6245?style=flat-square" alt="MIT License" /></a>
+  <a href="https://github.com/jordan-gibbs/prosode/actions/workflows/ci.yml"><img src="https://github.com/jordan-gibbs/prosode/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://prosode.dev"><img src="https://img.shields.io/badge/hosted%20cloud-prosode.dev-111210?style=flat-square" alt="Hosted Cloud" /></a>
   <a href="https://prosode.dev/v1/mcp"><img src="https://img.shields.io/badge/MCP-Streamable%20HTTP%20%2B%20Stdio-0E6245?style=flat-square" alt="MCP Native" /></a>
   <a href="https://glama.ai/mcp/connectors/io.github.jordan-gibbs/prosode"><img src="https://glama.ai/mcp/connectors/io.github.jordan-gibbs/prosode/badges/score.svg" alt="Prosode MCP connector on Glama" /></a>
@@ -16,15 +17,15 @@
 
 # Prosode
 
-Prosode trains private voice LoRA adapters on pure pre-RLHF `Qwen/Qwen3.5-9B-Base` weights from 20 to 200 real writing samples in roughly 3 minutes on an H100 or H200. It pairs each adapter with inference-time NLI semantic fact reranking via `cross-encoder/nli-deberta-v3-small` and exposes the model over MCP.
+We built Prosode, a system that trains private writing-style LoRA adapters on pure pre-RLHF `Qwen/Qwen3.5-9B-Base` weights from 20 to 200 real writing samples per channel (emails, essays, Slack, social posts) in roughly 3 minutes on an H100 or H200.
 
-Your coding agent supplies the exact technical facts, ticket numbers, and URLs but phrases them in generic, forgettable language. Prosode translates that draft 1-to-1 into your writing voice with zero invented numbers or claims.
+It pairs each adapter with inference-time NLI semantic fact reranking via `cross-encoder/nli-deberta-v3-small` and exposes the model over MCP. Your coding agent supplies the exact technical facts, ticket numbers, and URLs, and Prosode renders the final prose in your real writing style with zero invented numbers or claims.
 
 <p align="center">
-  <img src="assets/human-agent-model.png" alt="Split reasoning from prose rendering: Human knows what to say, Agent brings the facts, Fine-tuned model renders your voice" width="100%" />
+  <img src="assets/human-agent-model.png" alt="Split reasoning from prose rendering: Human knows what to say, Agent brings the facts, Fine-tuned model renders your writing style" width="100%" />
 </p>
 
-## Quickstart (3 Minutes, First Voice Free)
+## Quickstart (3 Minutes, First Model Fine-Tune Free)
 
 Connect the hosted Streamable HTTP MCP (`https://prosode.dev/v1/mcp`, Browser OAuth 2.1) or jump to [Self-Hosting](#self-hosting) to run on your own CUDA GPU.
 
@@ -61,6 +62,26 @@ The Zero-Orphan Cleanroom in [`engine/cleanroom.py`](./engine/cleanroom.py) filt
 Next, [`engine/daytona_train_job.py`](./engine/daytona_train_job.py) extracts lossless 4 to 9 word fact bullets, preserving 100% of URLs, dollar figures, and other numbers. It then mixes them with 400 pre-2022 human-written passages from `cc_news` and `c4`.
 
 We train a LoRA adapter (`r=32`, `alpha=64`) on pure pre-RLHF `Qwen/Qwen3.5-9B-Base` weights. At inference time, [`engine/daytona_infer_server.py`](./engine/daytona_infer_server.py) samples `K=6` candidates through vLLM or PEFT (~2-5s raw GPU pass; ~8-16s end-to-end warm MCP latency including K=6 NLI reranking) and scores them with `cross-encoder/nli-deberta-v3-small` plus exact anchor checks. Edits go through `/revise` using instant atomic patches or single-span re-rolls from positive `replacement_facts` so no RLHF chat model ever rewrites the final text.
+
+## Test It on Pangram Yourself (10 Seconds)
+
+Copy the raw, unedited 274-word Prosode output below (`clear_essay`, 0 edits, `slop-score = 1.2`) and paste it directly into [Pangram 4.1](https://www.pangram.com/) (`benchmarks/clear_essay_pangram_4_1.txt`, scored **100% Human Written**):
+
+```text
+So I decided to see if I could make a chat model write in my voice.
+
+My initial attempts were disappointing. I tried prompting frontier chat models to write in my voice, using a style guide and even a page of dozens of examples. But the writing still sounded synthetic.
+
+The reason is that the post-training for chat models includes a step where they're fine-tuned to have a smooth, helpful, agreeable voice. This is done by looking at the probability distribution over tokens and smoothing it to make sure the response doesn't jump around too much. So whatever voice the model has before post-training gets overwritten with the voice of a generic polite assistant. I tried fine-tuning on pairs of AI-generated text and human paraphrases, which should give similar results to using a style guide plus examples, but even that didn't work. The paraphrase adapters all sound like chat models; you can hear the same underlying sentence structure as the original AI-generated text, and Pangram 4.1 scores confirm it.
+
+But after trying a couple different variants, I finally figured out what would work, and it's surprisingly simple. There are two changes:
+
+1. Use pure pre-RLHF base weights, like Qwen3.5-9B-Base. Don't use a chat model at all.
+
+2. Use a very small LoRA trained on a relatively small number of real samples, 20 to 200.
+
+These two changes fix the problem. You get something that sounds human. A small LoRA on 20 to 200 real samples captures the variance in human writing in about 3 minutes of training time.
+```
 
 ## Benchmarks
 
@@ -119,9 +140,9 @@ For local stdio MCP configs see [`mcp/claude-code.md`](./mcp/claude-code.md). Fo
 
 The full stack is MIT open source so you can audit every file or self-host on your own CUDA GPU.
 
-If you want your coding agent speaking in your voice in 3 minutes, without provisioning an H100 or H200, [prosode.dev](https://prosode.dev) runs the exact same pipeline as a managed service.
+If you want your coding agent writing in your style in 3 minutes, without provisioning an H100 or H200, [prosode.dev](https://prosode.dev) runs the exact same pipeline as a managed service.
 
-Your first custom voice is free with $1 in starter credits and a free Gen-2 polish retrain. Additional voices cost $10 flat. Inference is $1.20 per 1M input tokens and $4.50 per 1M output tokens over Browser OAuth 2.1 MCP.
+Your first writing-style model fine-tune is free, with a free Gen-2 polish retrain. Additional writing-style models cost $10 flat. Inference is $1.20 per 1M input tokens and $4.50 per 1M output tokens over Browser OAuth 2.1 MCP.
 
 ```text
 prosode/

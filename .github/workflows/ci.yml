@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  python-tests:
+    name: Python engine tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install lightweight test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pytest fastapi httpx pydantic
+      - name: Run backend unit tests
+        run: pytest engine/test_backend.py -v
+      - name: Syntax-check local MCP server
+        run: python -m py_compile mcp/local_mcp_server.py
+
+  server-tests:
+    name: Worker MCP & OAuth tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run MCP v2 tests
+        run: node server/test_mcp_v2.mjs
+      - name: Run OAuth 2.1 & retrain tests
+        run: node server/test_oauth_and_retrain.mjs

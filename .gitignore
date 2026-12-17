@@ -7,7 +7,8 @@ venv/
 .pytest_cache/
 *.egg-info/
 
-# Local models, adapters, caches, and user samples
+# Local models, adapters, caches, marketing assets, and user samples
+ads/
 adapters/
 models/
 .prosode_cache/
