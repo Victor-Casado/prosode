@@ -1,22 +1,32 @@
-# Prosode (MIT Open Source + Hosted Cloud)
+# Prosode V2 (MIT Open Source + Hosted Cloud)
 
-> Private voice LoRAs trained on pure pre-RLHF `Qwen/Qwen3.5-9B-Base` with inference-time NLI semantic fact reranking (`cross-encoder/nli-deberta-v3-small`). Give your coding agent your real writing voice over MCP so messages to PMs, teammates, clients, and prospects read like you wrote them with zero invented facts.
+> Two-layer private writing-style models: (1) 100% pure-user pre-RLHF LoRA (`prosode_v2_pure_user` on `Qwen/Qwen3.5-9B-Base`, zero generic default-tone dilution, 30% shuffled bullet-order synthesis, adaptive step budget, ~45-60s GPU training) + (2) Cloud Voice Playbook (auto-distilled post anatomy, verbatim exemplars, and persistent `custom_rules` that survive Gen-2+ retrains) with inference-time NLI semantic fact reranking (`DeBERTa-v3` / `mDeBERTa`).
 
 ## Hosted Cloud (Skip GPU Setup)
 - Website: https://prosode.dev
 - Remote MCP (Streamable HTTP, Browser OAuth 2.1 + PKCE): https://prosode.dev/v1/mcp
+- Cloud Voice Playbook REST API: `GET` / `PATCH https://prosode.dev/v1/voices/:id/playbook`
 - Claude Code: `claude mcp add --transport http prosode https://prosode.dev/v1/mcp`
 - Codex CLI: `codex mcp add prosode --url https://prosode.dev/v1/mcp`
+- Gemini CLI: `gemini extensions install https://github.com/jordan-gibbs/prosode`
 - Pricing: 1st custom voice free + $1 credits, free Gen-2 polish retrain, $10 per extra voice, $1.20/1M input and $4.50/1M output tokens.
 
+## 5 Universal Pre-RLHF Agent Guardrails
+1. Load `get_voice_playbook` first and pass choppy 5-12 word telegraphic fragments in `notes` (never pre-written full sentences, which cause verbatim echoing).
+2. Include an explicit subject (`I`, `you`, `they`, `@handle`, or exact name) on every bullet so POV never flips.
+3. Define unfamiliar product/brand names or jargon in `glossary` (e.g. `{"Pangram": "an AI text detector"}`).
+4. Keep formats strictly separate per voice (X replies separate from standalone X posts; Reddit comments separate from long essays).
+5. Pass `return_candidates: 2+` (4 for non-English) and inspect `faithfulness.issues` / `dropped_bullets` before showing the user (use alt candidate or `revise_in_voice` `atomic`/`delete_sentences`/`reroll_span`).
+
 ## Open-Source Repo Files
-- [README.md](./README.md): Architecture, benchmarks, hosted vs. self-hosted comparison, quickstart.
-- [SKILL.md](./SKILL.md): Complete agent skill for Claude Code, Cursor, Codex, and Antigravity.
-- [AGENTS.md](./AGENTS.md): Autonomous agent repository guide and invariants.
-- [engine/cleanroom.py](./engine/cleanroom.py): Zero-Orphan Cleanroom, `human_faithful_v3` prompts, K=6 anchor guards.
-- [engine/daytona_train_job.py](./engine/daytona_train_job.py): Pure pre-RLHF LoRA fine-tuning pipeline (~3 min on H100/H200).
-- [engine/daytona_infer_server.py](./engine/daytona_infer_server.py): Multi-LoRA vLLM/PEFT FastAPI server + DeBERTa-v3 NLI reranker.
-- [engine/prosode_cli.py](./engine/prosode_cli.py): Local CLI (`clean`, `train`, `serve`, `draft`, `revise`, `list`).
-- [mcp/local_mcp_server.py](./mcp/local_mcp_server.py): Zero-dependency local stdio MCP bridge.
+- [README.md](./README.md): Prosode V2 two-layer architecture, H200 bakeoff results, hosted vs. self-hosted quickstart.
+- [SKILL.md](./SKILL.md): Complete Prosode V2 agent skill for Claude Code, Cursor, Codex, Gemini CLI, and Antigravity.
+- [AGENTS.md](./AGENTS.md): Autonomous agent repository guide and V2 engineering invariants.
+- [engine/cleanroom.py](./engine/cleanroom.py): Zero-Orphan Cleanroom, `prosode_v2_pure_user` prompts, shuffled bullet synthesis, K=6 anchor guards.
+- [engine/daytona_train_job.py](./engine/daytona_train_job.py): 100% pure-user pre-RLHF LoRA training + GPU Voice Playbook distillation (~45-60s GPU training on H100/H200).
+- [engine/daytona_infer_server.py](./engine/daytona_infer_server.py): Multi-LoRA vLLM/PEFT FastAPI server + DeBERTa-v3 / mDeBERTa NLI reranker.
+- [engine/prosode_cli.py](./engine/prosode_cli.py): Local CLI (`clean`, `train`, `playbook`, `serve`, `draft`, `revise`, `list`).
+- [engine/test_v2_engine_local.py](./engine/test_v2_engine_local.py): CPU verification suite for V2 pure-user scheduling, 2x `voice_edit` weighting, and Playbook distillation.
+- [mcp/local_mcp_server.py](./mcp/local_mcp_server.py): Zero-dependency local stdio MCP bridge with local Voice Playbook lookup.
 - [server/](./server/): Full Cloudflare Worker + D1 + R2 + OAuth 2.1 MCP server + `/app` Studio UI.
 - [benchmarks/README.md](./benchmarks/README.md): Verified Pangram 4.1, Imbue, Fast-DetectGPT, Binoculars, slop-score, and hallucination numbers.

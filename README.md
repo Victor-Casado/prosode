@@ -17,9 +17,9 @@
 
 # Prosode
 
-We built Prosode, a system that trains private writing-style LoRA adapters on pure pre-RLHF `Qwen/Qwen3.5-9B-Base` weights from 20 to 200 real writing samples per channel (emails, essays, Slack, social posts) in roughly 3 minutes on an H100 or H200.
+We built Prosode V2, a two-layer writing-style system that pairs a **100% pure-user pre-RLHF LoRA** (`prosode_v2_pure_user` on `Qwen/Qwen3.5-9B-Base`, **zero generic default-tone dilution**, trained in ~45-60s on an H100 or H200) with an auto-distilled **Cloud Voice Playbook** (post anatomy, verbatim structural exemplars, and persistent custom rules).
 
-It pairs each adapter with inference-time NLI semantic fact reranking via `cross-encoder/nli-deberta-v3-small` and exposes the model over MCP. Your coding agent supplies the exact technical facts, ticket numbers, and URLs, and Prosode renders the final prose in your real writing style with zero invented numbers or claims.
+It pairs each adapter with inference-time NLI semantic fact reranking (`cross-encoder/nli-deberta-v3-small` for English; `MoritzLaurer/mDeBERTa-v3-base-mnli-xnli` for multilingual) and exposes the model over MCP (`https://prosode.dev/v1/mcp`) and REST. Your coding agent loads the Voice Playbook, supplies choppy factual notes (with exact numbers, ticket IDs, and URLs), and Prosode renders the final prose in your real writing style with zero invented claims.
 
 <p align="center">
   <img src="assets/human-agent-model.png" alt="Split reasoning from prose rendering: Human knows what to say, Agent brings the facts, Fine-tuned model renders your writing style" width="100%" />
@@ -51,17 +51,34 @@ Point Claude Code, Cursor, Codex, Gemini CLI, or Antigravity at the repository a
 
 > Read `SKILL.md` in `https://github.com/jordan-gibbs/prosode`. Set up Prosode locally if a 24GB+ CUDA GPU is available (or connect the hosted MCP if not), help me collect 30-100 real messages for one channel, train my writing-style LoRA, and route human-facing drafts through `draft_in_voice`.
 
-## How It Works
+## How It Works (Prosode V2 Two-Layer Architecture)
 
 <p align="center">
   <img src="assets/pipeline-architecture.png" alt="Prosode 4-stage pipeline" width="100%" />
 </p>
 
-The Zero-Orphan Cleanroom in [`engine/cleanroom.py`](./engine/cleanroom.py) filters your 20 to 200 raw samples, dropping email signatures, quoted threads, newsletter CTAs, AI pastes, and broken media references.
+1. **Zero-Orphan Cleanroom ([`engine/cleanroom.py`](./engine/cleanroom.py)):** Filters 20 to 200 single-format samples, dropping email signatures, quoted threads, newsletter CTAs, AI pastes, and broken media references while preserving inline factual URLs and bypassing cleanroom length filters for user-approved `voice_edits`.
+2. **100% Pure-User Pre-RLHF Training + Auto-Distilled Playbook ([`engine/daytona_train_job.py`](./engine/daytona_train_job.py)):** Extracts lossless 5 to 14 word choppy fact bullets, adds a **30% shuffled bullet-order view** so the model does not overfit input ordering, and trains a **100% pure-user LoRA** (`prosode_v2_pure_user`, **zero generic default-tone dilution**) with an adaptive step budget on pure pre-RLHF `Qwen/Qwen3.5-9B-Base` (~45-60s GPU training, 3.7x faster than V1). In the same Stage 1 pass, Prosode auto-distills a **Cloud Voice Playbook** (post anatomy, bullet-prep rules, verbatim exemplars, and persistent `custom_rules` accessible via `get_voice_playbook`, `update_voice_playbook`, and `GET`/`PATCH /v1/voices/:id/playbook`) that survives Generation-2+ retrains.
+3. **Multi-LoRA + NLI Inference & Zero-AI-Rewrite Revisions ([`engine/daytona_infer_server.py`](./engine/daytona_infer_server.py)):** Samples `K=6` candidates through vLLM or PEFT (~2-5s warm GPU pass) and scores them with `DeBERTa-v3` / `mDeBERTa` NLI + exact anchor and polarity checks. Edits go through `/revise` using instant edge `atomic` patches, `delete_sentences`, or targeted `reroll_span` regeneration from positive `replacement_facts` so no RLHF chat model ever rewrites the final text.
 
-Next, [`engine/daytona_train_job.py`](./engine/daytona_train_job.py) extracts lossless 4 to 9 word fact bullets, preserving 100% of URLs, dollar figures, and other numbers. It then mixes them with 400 pre-2022 human-written passages from `cc_news` and `c4`.
+### Prosode V2 Verified H200 Bakeoff (vs. V1)
 
-We train a LoRA adapter (`r=32`, `alpha=64`) on pure pre-RLHF `Qwen/Qwen3.5-9B-Base` weights. At inference time, [`engine/daytona_infer_server.py`](./engine/daytona_infer_server.py) samples `K=6` candidates through vLLM or PEFT (~2-5s raw GPU pass; ~8-16s end-to-end warm MCP latency including K=6 NLI reranking) and scores them with `cross-encoder/nli-deberta-v3-small` plus exact anchor checks. Edits go through `/revise` using instant atomic patches or single-span re-rolls from positive `replacement_facts` so no RLHF chat model ever rewrites the final text.
+In our blind multi-detector H200 bakeoff comparing V2 Pure-User 9B + Cloud Voice Playbook against V1 9B across unseen 2026 prompts:
+- **Blind Voice Authenticity:** `5.95 -> 6.81` (**+0.86**)
+- **Blind Structure:** `5.75 -> 6.55` (**+0.80**)
+- **Blind Overall:** `6.81 -> 7.41` (**+0.60**)
+- **Slop Tells:** `0.40 -> 0.10` (**4x fewer slop tells**)
+- **Anchor Recall / Zero Hallucination:** **99.3% anchor recall**, **100.0% zero hallucination**
+- **Training Loop Speed:** **38.7s** vs. **144.4s** (**3.7x faster**, ~45-60s GPU training across corpus sizes)
+
+### 5 Universal Pre-RLHF Agent Guardrails
+
+When calling `draft_in_voice` from Claude Code, Codex, Cursor, Gemini CLI, or custom scripts (after loading `get_voice_playbook`):
+1. **Pass choppy 5-12 word telegraphic fragments in `notes`** (never pre-written full sentences, which cause verbatim echoing).
+2. **Include an explicit subject (`I`, `you`, `they`, `@handle`, or exact name) on every bullet** so POV never flips.
+3. **Define unfamiliar product/brand names or jargon in `glossary`** (e.g. `{"Pangram": "an AI text detector"}`).
+4. **Keep formats strictly separate per voice** (e.g. X replies separate from standalone X posts; Reddit comments separate from long essays).
+5. **Pass `return_candidates: 2+` (`4` for non-English) and inspect `faithfulness.issues` / `dropped_bullets` before showing the user** (pick an alternate candidate or patch with `revise_in_voice` `atomic`/`delete_sentences`/`reroll_span`).
 
 ## Test It on Pangram Yourself (10 Seconds)
 
@@ -122,16 +139,17 @@ Requires Python 3.10+ and a CUDA GPU (24GB+ VRAM recommended for `Qwen/Qwen3.5-9
 git clone https://github.com/jordan-gibbs/prosode.git
 cd prosode
 pip install -r engine/requirements.txt
-pytest engine/test_backend.py -v
+pytest engine/test_backend.py engine/test_v2_engine_local.py -v
 
-# Clean samples, train a LoRA, and serve locally
+# Clean samples, train a V2 pure-user LoRA + Playbook, inspect Playbook, and serve locally
 python engine/prosode_cli.py clean samples.jsonl
 python engine/prosode_cli.py train --voice my_style --samples samples.jsonl --output ./adapters/my_style
+python engine/prosode_cli.py playbook --adapter ./adapters/my_style
 export PROSODE_INTERNAL_SECRET="local-dev-secret"
 python engine/prosode_cli.py serve --port 8000
 
-# Translate a draft via CLI (or attach mcp/local_mcp_server.py for local stdio MCP)
-python engine/prosode_cli.py draft --adapter ./adapters/my_style --text "PR #412 fixes the Stripe webhook retry bug..."
+# Draft from choppy notes via CLI (or attach mcp/local_mcp_server.py for local stdio MCP)
+python engine/prosode_cli.py draft --adapter ./adapters/my_style --notes "- I merged PR #412\n- It fixes the Stripe webhook retry bug\n- P95 latency dropped 40%" --return-candidates 2 --json
 ```
 
 For local stdio MCP configs see [`mcp/claude-code.md`](./mcp/claude-code.md). For the full multi-tenant Cloudflare Worker + D1 + R2 + OAuth 2.1 control plane and `/app` Studio UI, see [`server/SECRETS_CHECKLIST.md`](./server/SECRETS_CHECKLIST.md).

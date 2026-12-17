@@ -25,6 +25,10 @@ if str(GPU_DIR) not in sys.path:
 import cleanroom  # noqa: E402
 import daytona_infer_server  # noqa: E402
 import daytona_train_job  # noqa: E402
+try:
+    import daytona_train_worker  # noqa: E402
+except ImportError:
+    daytona_train_worker = None  # type: ignore[assignment]
 
 
 # ==============================================================================
@@ -373,6 +377,7 @@ def test_daytona_infer_server_fastapi_endpoints(monkeypatch: pytest.MonkeyPatch)
         def __init__(self) -> None:
             super().__init__(base_model="Qwen/Qwen3.5-9B-Base", preferred_backend="vllm")
             self.backend = "vllm"
+            self.vllm_engine = object()
             self._startup_ms = 1234.5
 
         async def infer(self, **kwargs: Any) -> dict[str, Any]:
@@ -452,6 +457,23 @@ def test_daytona_infer_server_fastapi_endpoints(monkeypatch: pytest.MonkeyPatch)
     assert r_oversize.status_code == 400
 
 
+def test_daytona_worker_command_builder() -> None:
+    if daytona_train_worker is None:
+        pytest.skip("daytona_train_worker.py is not bundled in standalone engine/")
+    cmd = daytona_train_worker.build_daytona_launch_command(
+        python_exe="python",
+        job_rel_path="prosode-gpu/.daytona_jobs/job_abc.json",
+        run_id="prosode-test-abc",
+        gpu="H200",
+        spot=False,
+        ttl=45,
+    )
+    assert "daytona_run.py" in cmd[1]
+    assert "--gpu" in cmd and "H200" in cmd
+    assert "--upload" in cmd and "prosode-gpu" in cmd
+    assert any("--execute-remote" in part for part in cmd)
+
+
 def test_prompt_echo_stripping_and_guard_penalty() -> None:
     raw_echo = (
         "Upload 20 to 200 real samples and Prosode builds a private voice model in roughly three minutes.\n\n"
@@ -514,7 +536,8 @@ def test_dynamic_token_scaling_unsolicited_heading_and_stilted_guard() -> None:
 
 
 def test_v3_human_faithful_bottleneck_and_logit_zone_ranking() -> None:
-    assert cleanroom.TRANSLATOR_RECIPE_VERSION == "human_faithful_v3"
+    assert cleanroom.TRANSLATOR_RECIPE_VERSION == "prosode_v2_pure_user"
+    assert cleanroom.HUMAN_FAITHFUL_V3_RECIPE == "human_faithful_v3"
     ai_draft = (
         "Cloud infrastructure is remarkably convenient early on, yet moving 8 workloads onto 12 owned servers "
         "cut our annual spend from $1.4M to $410k in 9 weeks with 35% lower latency. See https://example.dev/cloud "
@@ -587,7 +610,7 @@ def test_in_place_base_curvature_ranking_without_narrow_phrase_bans() -> None:
     assert sel["chosen_index"] == 1
     assert sel["all_scores"][0]["cost"] > sel["all_scores"][1]["cost"]
 
-    # Breathing room scaling in v3 for >=45 word drafts
+    # Concise human length scaling in v3: never bloat 80-word drafts into 116+ words
     long_draft = " ".join(["engineering"] * 80)
     _, mode, _, _, tw = daytona_infer_server._resolve_prompt_and_mode(
         recipe_version="human_faithful_v3",
@@ -601,7 +624,7 @@ def test_in_place_base_curvature_ranking_without_narrow_phrase_bans() -> None:
         context=None,
     )
     assert mode == "human_faithful_v3"
-    assert tw >= 116
+    assert 65 <= tw <= 80
 
 
 def test_innate_structure_inference_and_dynamic_bullets() -> None:
@@ -988,7 +1011,7 @@ def test_bug05_and_bug08_warming_503_and_long_essay_k_cap(monkeypatch: pytest.Mo
             captured.update(kwargs)
             return (["A clean long essay draft covering every concrete benchmark point."], 120, 80, None, None)
 
-    long_src = " ".join(["benchmark"] * 120)
+    long_src = " ".join(["benchmark"] * 170)
     eng_long = _TransformersLongEngine()
     asyncio.run(eng_long.infer(voice_id="voc_1", source_text=long_src, num_candidates=6))
     assert captured["num_candidates"] == 4
@@ -1497,3 +1520,1326 @@ def test_wave3_faithfulness_telemetry_fixes() -> None:
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))
+
+
+def test_wave4_signoff_name_swap_time_anchors_and_thanks_for_strip() -> None:
+    # 1. Swapping Best,\nJordan -> Best,\n\nKyle must drop anchor_recall and set zero_hallucination=False
+    src_email = (
+        "Hi Sarah,\n\n"
+        "Our SOC 2 Type II report is ready under NDA. Yes to the 30-day pilot at $1,500/mo for 25 seats.\n\n"
+        "Best,\nJordan"
+    )
+    cand_kyle = (
+        "Hi Sarah,\n\n"
+        "Our SOC 2 Type II report is ready under NDA. Yes to the 30-day pilot at $1,500/mo for 25 seats.\n\n"
+        "Best,\n\nKyle"
+    )
+    fa = cleanroom.audit_faithfulness_1to1(src_email, cand_kyle)
+    assert "Jordan" in fa["missing_anchors"]
+    assert "Kyle" in fa["hallucinated_tokens"]
+    assert fa["zero_hallucination"] is False
+
+    # 2. Clock times + weekdays ('Monday 9am') must be extracted as anchors so short trim never drops them
+    src_memo = (
+        "Close out your open PRs by Friday afternoon. "
+        "We are not unfreezing features until these numbers move, and everyone brings their top onboarding bug to Monday 9am kickoff."
+    )
+    cand_trunc = "Close out your open PRs by Friday afternoon."
+    fa_memo = cleanroom.audit_faithfulness_1to1(src_memo, cand_trunc)
+    assert fa_memo["anchor_recall"] < 1.0
+    assert any(a.lower() in ("monday", "9am") for a in fa_memo["missing_anchors"])
+
+    # 3. Mid-doc opener must catch & strip 'Thanks for the clarification.'
+    sel = cleanroom.select_best_translation_candidate(
+        [
+            "Thanks for the clarification. We are scoping VPC peering for Q2 and can walk through the roadmap on the call."
+        ],
+        source_text="We are scoping VPC peering for Q2 and can walk through the roadmap on the call.",
+        is_span_reroll=True,
+        is_mid_document=True,
+    )
+    assert not sel["text"].lower().startswith("thanks for")
+
+
+def test_wave5_polarity_flip_mid_paragraph_clip_and_unsupported_sentences() -> None:
+    # 1. Availability polarity flip ('is ready' -> 'almost ready' / 'coming soon' / 'not yet available')
+    src = "Our SOC 2 Type II report is ready under NDA. Yes to the 30-day pilot at $1,500/mo."
+    cand_flip = "Our SOC 2 Type II report is almost ready, and we can send it under NDA. Yes to the 30-day pilot at $1,500/mo."
+    cand_ok = "Our SOC 2 Type II report is ready to share under NDA. Yes to the 30-day pilot at $1,500/mo."
+    fa_flip = cleanroom.audit_faithfulness_1to1(src, cand_flip)
+    assert "polarity_flip" in fa_flip["issues"]
+    assert fa_flip["zero_hallucination"] is False
+    sel = cleanroom.select_best_translation_candidate([cand_flip, cand_ok], source_text=src)
+    assert sel["chosen_index"] == 1
+    assert sel["faithfulness"]["zero_hallucination"] is True
+
+    # 2. Mid-draft clipped body paragraph must be flagged by has_clipped_ending
+    mid_clip = "Hi Marcus,\n\nYour first voice is free if you would like\n\nLet me know what you think!"
+    assert cleanroom.has_clipped_ending(mid_clip) is True
+    clean_email = "Hi Marcus,\n\nYour first voice is free if you would like to try it.\n\nLet me know what you think!"
+    assert cleanroom.has_clipped_ending(clean_email) is False
+
+    # 3. NLI unsupported_sentences surfaced into faithfulness as indexed dicts (supports both dict and legacy string inputs)
+    sel_unsup = cleanroom.select_best_translation_candidate(
+        ["We cut memory by 38%. Scale your application to millions of users with our platform."],
+        source_text="We cut memory by 38%.",
+        nli_scores=[{
+            "contradiction_max": 0.05,
+            "entailment_mean": 0.50,
+            "unsupported_frac": 0.50,
+            "unsupported_sentences": ["Scale your application to millions of users with our platform."],
+        }],
+    )
+    assert "unsupported_claim" in sel_unsup["faithfulness"]["issues"]
+    assert sel_unsup["faithfulness"]["unsupported_sentences"] == [
+        {"index": 1, "text": "Scale your application to millions of users with our platform."}
+    ]
+
+    sel_unsup_dict = cleanroom.select_best_translation_candidate(
+        ["We cut memory by 38%. Scale your application to millions of users with our platform."],
+        source_text="We cut memory by 38%.",
+        nli_scores=[{
+            "contradiction_max": 0.05,
+            "entailment_mean": 0.50,
+            "unsupported_frac": 0.50,
+            "unsupported_sentences": [{
+                "index": 1,
+                "text": "Scale your application to millions of users with our platform.",
+                "entailment": 0.09,
+                "contradiction": 0.03,
+            }],
+        }],
+    )
+    assert sel_unsup_dict["faithfulness"]["unsupported_sentences"] == [{
+        "index": 1,
+        "text": "Scale your application to millions of users with our platform.",
+        "entailment": 0.09,
+        "contradiction": 0.03,
+    }]
+
+
+def test_wave6_structural_slop_sentence1_opener_and_training_quarantine() -> None:
+    # 1. Cross-sentence binary contrast & Sentence-1 opener guard beats AI-opening candidate in K=6
+    src = "Adding more engineers rarely speeds up a roadmap. Small 4-person teams ship faster than 30-person departments."
+    cand_ai_s1 = (
+        "The first step in speeding up development isn't adding more engineers. It's cutting layers. "
+        "A 4-person team ships faster than a 30-person department."
+    )
+    cand_human_s1 = (
+        "Adding more engineers almost never speeds up a roadmap. "
+        "A 4-person team ships faster than a 30-person department stuck in weekly meetings."
+    )
+    assert cleanroom.detect_sentence1_opener_slop(cand_ai_s1)
+    assert not cleanroom.detect_sentence1_opener_slop(cand_human_s1)
+    sel = cleanroom.select_best_translation_candidate([cand_ai_s1, cand_human_s1], source_text=src)
+    assert sel["chosen_index"] == 1
+
+    # 2. Staccato fragment chain & forced triad rhythm caught in editorial_slop_gate
+    _, v_stac, _ = cleanroom.editorial_slop_gate(
+        "The team can execute. They know how to build. That is your job.", min_words=5
+    )
+    assert "staccato_chain" in v_stac
+    _, v_triad, _ = cleanroom.editorial_slop_gate(
+        "The smaller the team, the faster they can move, the more autonomy they have, and the more focused they can be.",
+        min_words=5,
+    )
+    assert "forced_triad_rhythm" in v_triad
+
+    # 3. Training cleanroom quarantines AI-slop, @handle credits, hype openers, listicles, and emoji spam
+    ok_gpt, why_gpt, _ = cleanroom.clean_sample(
+        "In today's rapidly evolving landscape, it's not just about shipping code. It's about empowering engineering teams "
+        "to seamlessly leverage robust infrastructure, underscoring a pivotal moment in software development."
+    )
+    assert ok_gpt is False and why_gpt == "ai_slop_sample"
+
+    ok_h, why_h, _ = cleanroom.clean_sample(
+        "Fixed the Safari 19 sticky header bug in v2.4. Thanks to @mikeal for the patch! Full changelog is live today."
+    )
+    assert ok_h is False and why_h == "contributor_shoutout"
+
+    ok_hype, why_hype, _ = cleanroom.clean_sample(
+        "We're thrilled to announce version 2.4 of TraceKit with WebAssembly flamegraphs and lower memory usage across traces."
+    )
+    assert ok_hype is False and why_hype == "hype_opener"
+
+    # 4. Real human prose with 'Of course, ...' stays 100% intact
+    ok_human, why_human, _ = cleanroom.clean_sample(
+        "Of course, keeping a small team focused takes real discipline. When we cut two weekly meetings, release times dropped from 6 weeks to 3 days."
+    )
+    assert ok_human is True and why_human == "ok"
+
+
+def test_wave7_long_context_adaptive_k_windowed_nli_and_tapered_tokens() -> None:
+    eng_cls = daytona_infer_server.DaytonaInferenceEngine
+
+    # 1. Adaptive K keeps full K=6 on short copy, scales down cleanly on long docs/contexts
+    assert eng_cls._adaptive_num_candidates(6, target_words=80, prompt_tokens_est=400, backend="vllm") == 6
+    assert eng_cls._adaptive_num_candidates(6, target_words=320, prompt_tokens_est=1200, backend="vllm") == 4
+    assert eng_cls._adaptive_num_candidates(6, target_words=650, prompt_tokens_est=2500, backend="vllm") == 3
+    assert eng_cls._adaptive_num_candidates(6, target_words=1200, prompt_tokens_est=3000, backend="vllm") == 2
+    assert eng_cls._adaptive_num_candidates(6, target_words=150, prompt_tokens_est=9000, backend="vllm") == 2
+
+    # 2. Tapered max_tokens keeps generous 2.4x on short copy, avoids 3,600+ token bloat on 1,200w docs
+    short_cap = cleanroom.compute_translation_max_tokens(" ".join(["word"] * 80), target_words=80)
+    assert short_cap == int(80 * 2.4 + 24)
+    long_cap = cleanroom.compute_translation_max_tokens(" ".join(["word"] * 1200), target_words=1200)
+    assert 2000 <= long_cap <= 2250, f"Expected tapered cap ~2170 for 1200w, got {long_cap}"
+
+    # 3. Windowed NLI premise matcher pulls matching trailing section from a 1,500-word document
+    filler = " ".join(f"alpha{i}" for i in range(600))
+    target_sec = "Section 99: KestrelDB latency dropped to 4.2ms on NVMe RAID with zero packet loss."
+    long_premise = f"{filler}\n\n{target_sec}\n\n{filler}"
+    win = eng_cls._select_nli_premise_window(long_premise, "KestrelDB achieved 4.2ms latency on NVMe RAID.")
+    assert "KestrelDB" in win and "4.2ms" in win
+    assert len(win.split()) <= 250
+
+    # 4. Long-doc retry guard ignores minor single-token noise, still retries severe failures
+    minor_long = {
+        "faithfulness": {"anchor_recall": 0.70, "hallucinated_tokens": ["Inc"], "halluc_urls": [], "halluc_dollars": []},
+        "guards": {"nli_contradiction": 0.50, "clipped_ending": False},
+    }
+    assert eng_cls._needs_quality_retry(minor_long, long_doc=False) is True
+    assert eng_cls._needs_quality_retry(minor_long, long_doc=True) is False
+    severe_long = {
+        "faithfulness": {"anchor_recall": 0.55, "hallucinated_tokens": [], "halluc_urls": []},
+        "guards": {"nli_contradiction": 0.10, "clipped_ending": False},
+    }
+    assert eng_cls._needs_quality_retry(severe_long, long_doc=True) is True
+
+    # 5. vLLM V1 streaming n>1 accumulation preserves early-finishing candidates across chunks
+    import asyncio
+    from types import SimpleNamespace
+
+    class _FakeVllmEngine:
+        async def generate(self, prompt, sp, request_id, lora_request=None):
+            # Step 1: candidates 0 and 1 finish early; candidate 2 still generating
+            yield SimpleNamespace(
+                prompt_token_ids=[1, 2, 3, 4],
+                outputs=[
+                    SimpleNamespace(index=0, text="Short crisp answer.", token_ids=[1] * 12, cumulative_logprob=-24.0),
+                    SimpleNamespace(index=1, text="Another clean answer.", token_ids=[1] * 14, cumulative_logprob=-28.0),
+                    SimpleNamespace(index=2, text="Still going", token_ids=[1] * 5, cumulative_logprob=-10.0),
+                ],
+            )
+            # Step 2 (final): vLLM V1 only emits still-active candidate 2
+            yield SimpleNamespace(
+                prompt_token_ids=[1, 2, 3, 4],
+                outputs=[
+                    SimpleNamespace(index=2, text="Still going and rambling much longer.", token_ids=[1] * 25, cumulative_logprob=-50.0),
+                ],
+            )
+
+    eng = eng_cls()
+    eng.backend = "vllm"
+    eng.vllm_engine = _FakeVllmEngine()
+    eng._build_vllm_sampling_params = lambda **kw: SimpleNamespace(**kw)  # type: ignore[method-assign]
+    cands, pt, ct, ppls, _ = asyncio.run(
+        eng._run_raw_generation(
+            safe_prompt="test",
+            budget_info={"prompt_tokens_est": 4},
+            voice_id="v1",
+            adapter_dir=None,
+            adapter_key=None,
+            adapter_url=None,
+            eff_max_tokens=128,
+            temperature=0.8,
+            min_p=0.05,
+            repetition_penalty=1.05,
+            num_candidates=3,
+            stop_seqs=None,
+        )
+    )
+    assert len(cands) == 3
+    assert cands[0] == "Short crisp answer."
+    assert cands[1] == "Another clean answer."
+    assert cands[2] == "Still going and rambling much longer."
+    assert pt == 4 and ct == (12 + 14 + 25)
+    assert ppls is not None and len(ppls) == 3
+
+
+def test_phase1_invented_quotes_and_rate_unit_anchors() -> None:
+    # 1. Invented inline quotes (>=3 words) flagged, zero_hallucination=False, +95 penalty, retry triggered
+    src = "VelaDB snapshots state every 60 seconds and recovers cleanly after a node crash."
+    cand_bad_q = 'VelaDB snapshots state every 60 seconds and recovers cleanly, or as teams say "never lose a single byte again".'
+    cand_bad_curly = "VelaDB snapshots state every 60 seconds and recovers cleanly, \u201cbuilt for planet scale reliability\u201d."
+    cand_ok_verbatim = 'VelaDB "snapshots state every 60 seconds" and recovers cleanly after a node crash.'
+    cand_ok_short_q = 'VelaDB snapshots state every 60 seconds and recovers from a "node crash" cleanly.'
+
+    assert cleanroom.detect_invented_quotes(src, cand_bad_q) == ["never lose a single byte again"]
+    assert cleanroom.detect_invented_quotes(src, cand_bad_curly) == ["built for planet scale reliability"]
+    assert cleanroom.detect_invented_quotes(src, cand_ok_verbatim) == []
+    assert cleanroom.detect_invented_quotes(src, cand_ok_short_q) == []
+
+    # Verbatim quote from glossary is allowed
+    assert cleanroom.detect_invented_quotes(
+        src,
+        'VelaDB runs on "durable state checkpoints" every 60 seconds.',
+        glossary={"VelaDB": "durable state checkpoints"},
+    ) == []
+
+    fa_q = cleanroom.audit_faithfulness_1to1(src, cand_bad_q)
+    assert "invented_quote" in fa_q["issues"]
+    assert fa_q["invented_quotes"] == ["never lose a single byte again"]
+    assert fa_q["zero_hallucination"] is False
+
+    sel_q = cleanroom.select_best_translation_candidate([cand_bad_q, cand_ok_short_q], source_text=src)
+    assert sel_q["chosen_index"] == 1
+    assert sel_q["all_scores"][0]["cost"] - sel_q["all_scores"][1]["cost"] >= 90.0
+    assert daytona_infer_server.DaytonaInferenceEngine._needs_quality_retry(
+        {"faithfulness": fa_q, "guards": {"violations": ["invented_quote"]}},
+        long_doc=True,
+    ) is True
+
+    # 2. Rate + unit / time-period anchors catch swaps without false positives on normal prose
+    src_rate1 = "The public endpoint allows one a minute per token."
+    cand_rate1_bad = "Each token gets about one a second on the public API."
+    cand_rate1_ok = "Each token gets one a minute on the public API."
+    mm1 = cleanroom.detect_rate_unit_mismatch(src_rate1, cand_rate1_bad)
+    assert len(mm1) == 1
+    assert mm1[0]["source_unit"] == "minute" and mm1[0]["candidate_unit"] == "second"
+    assert cleanroom.detect_rate_unit_mismatch(src_rate1, cand_rate1_ok) == []
+
+    src_rate2 = "Telemetry records points per minute across active workers."
+    cand_rate2_bad = "Active workers log points per hour into telemetry."
+    mm2 = cleanroom.detect_rate_unit_mismatch(src_rate2, cand_rate2_bad)
+    assert len(mm2) == 1
+    assert mm2[0]["source_unit"] == "minute" and mm2[0]["candidate_unit"] == "hour"
+
+    src_dur = "P99 latency sits at 4.2 ms with a 16 GB heap limit."
+    cand_dur_bad = "P99 latency reaches 4.2 seconds under a 16 MB heap cap."
+    mm_dur = cleanroom.detect_rate_unit_mismatch(src_dur, cand_dur_bad)
+    assert len(mm_dur) == 2
+    assert {m["candidate_unit"] for m in mm_dur} == {"second", "mb"}
+
+    # Equivalent conversions & idiomatic prose must NOT false-positive
+    assert cleanroom.detect_rate_unit_mismatch(
+        "Rate limit is 60 requests per minute with a 60 seconds timeout and $1,500/mo billing.",
+        "Rate limit is 1 request per second with a 1 minute timeout and $1,500 per month billing.",
+    ) == []
+    assert cleanroom.detect_rate_unit_mismatch(
+        "Take a second look at the queue before shipping a minute later.",
+        "Take a second look at the queue before shipping.",
+    ) == []
+
+    fa_rate = cleanroom.audit_faithfulness_1to1(src_rate1, cand_rate1_bad)
+    assert "rate_unit_mismatch" in fa_rate["issues"]
+    assert len(fa_rate["rate_unit_mismatches"]) == 1
+    assert fa_rate["zero_hallucination"] is False
+    sel_rate = cleanroom.select_best_translation_candidate([cand_rate1_bad, cand_rate1_ok], source_text=src_rate1)
+    assert sel_rate["chosen_index"] == 1
+    assert sel_rate["all_scores"][0]["cost"] - sel_rate["all_scores"][1]["cost"] >= 95.0
+    assert daytona_infer_server.DaytonaInferenceEngine._needs_quality_retry(
+        {"faithfulness": fa_rate, "guards": {"violations": ["rate_unit_mismatch"]}},
+        long_doc=True,
+    ) is True
+
+
+def test_phase1_protected_spans_max_words_and_retry_triggers() -> None:
+    src = "Send requests to GET /v1/infer and check https://www.prosode.dev/docs for auth headers."
+    protected = ["GET /v1/infer", "https://www.prosode.dev/docs"]
+
+    # Case-insensitive fallback works ONLY for URLs without www., never for non-URL protected spans
+    cand_url_ok = "Send requests to GET /v1/infer and check HTTPS://prosode.dev/docs for auth headers."
+    fa_ok = cleanroom.audit_faithfulness_1to1(src, cand_url_ok, protected_spans=protected)
+    assert fa_ok["missing_protected_spans"] == []
+    assert "missing_protected_span" not in fa_ok["issues"]
+
+    cand_case_fail = "Send requests to get /v1/infer and check https://prosode.dev/docs for auth headers."
+    fa_case = cleanroom.audit_faithfulness_1to1(src, cand_case_fail, protected_spans=protected)
+    assert fa_case["missing_protected_spans"] == ["GET /v1/infer"]
+    assert "missing_protected_span" in fa_case["issues"]
+
+    sel_prot = cleanroom.select_best_translation_candidate(
+        [cand_case_fail, cand_url_ok],
+        source_text=src,
+        protected_spans=protected,
+    )
+    assert sel_prot["chosen_index"] == 1
+    assert sel_prot["all_scores"][0]["cost"] - sel_prot["all_scores"][1]["cost"] >= 85.0
+
+    # _needs_quality_retry MUST trigger even on long_doc=True for missing_urls, missing_protected_spans,
+    # invented_quote, rate_unit_mismatch, length_explosion, over_max_words
+    eng_cls = daytona_infer_server.DaytonaInferenceEngine
+    for payload in [
+        {"faithfulness": {"anchor_recall": 0.95, "missing_urls": ["prosode.dev"]}, "guards": {}},
+        {"faithfulness": {"anchor_recall": 0.95, "missing_protected_spans": ["GET /v1/infer"]}, "guards": {}},
+        {"faithfulness": {"anchor_recall": 0.95, "issues": ["invented_quote"]}, "guards": {}},
+        {"faithfulness": {"anchor_recall": 0.95, "issues": ["rate_unit_mismatch"]}, "guards": {}},
+        {"faithfulness": {"anchor_recall": 0.95, "issues": ["length_explosion"]}, "guards": {}},
+        {"faithfulness": {"anchor_recall": 0.95, "issues": []}, "guards": {"violations": ["over_max_words"]}},
+    ]:
+        assert eng_cls._needs_quality_retry(payload, long_doc=True) is True
+
+    # Hard max_words: trims safely to complete sentence preserving anchors & protected_spans
+    src_mw = "VelaDB runs GET /v1/infer in 4 ms with zero cold starts."
+    cand_trimmable = (
+        "VelaDB handles GET /v1/infer in 4 ms with zero cold starts. "
+        "This extra rambling sentence pushes the output well past the strict word ceiling for no reason."
+    )
+    sel_trim = cleanroom.select_best_translation_candidate(
+        [cand_trimmable],
+        source_text=src_mw,
+        max_words=15,
+        protected_spans=["GET /v1/infer"],
+    )
+    assert len(sel_trim["text"].split()) <= 15
+    assert "GET /v1/infer" in sel_trim["text"] and "4 ms" in sel_trim["text"]
+    assert "over_max_words" not in sel_trim["guards"]["violations"]
+
+    # When a single long sentence cannot be safely trimmed <= max_words, over_max_words stays & triggers retry
+    cand_untrimmable = (
+        "VelaDB runs GET /v1/infer in 4 ms with zero cold starts across all production clusters "
+        "every single day without needing manual intervention."
+    )
+    sel_over = cleanroom.select_best_translation_candidate(
+        [cand_untrimmable],
+        source_text=src_mw,
+        max_words=12,
+        protected_spans=["GET /v1/infer"],
+    )
+    assert "over_max_words" in sel_over["guards"]["violations"]
+    assert eng_cls._needs_quality_retry(sel_over, long_doc=False) is True
+
+
+def test_phase1_person_and_no_anecdotes_guards() -> None:
+    src = "The Type I audit validates US data residency and enforces 60-second token rotation."
+    cand_clean = "US data residency gets checked under the Type I audit, with tokens rotating every 60 seconds."
+    cand_fp_sing = "I checked the Type I audit myself and my tests verify US data residency with 60-second token rotation."
+    cand_fp_plural = "We run the Type I audit to verify US data residency and rotate tokens every 60 seconds in our stack."
+
+    # person="none" penalizes both singular and plural first-person, while NOT false-positiving on "Type I" or "US"
+    sel_none = cleanroom.select_best_translation_candidate(
+        [cand_fp_sing, cand_fp_plural, cand_clean],
+        source_text=src,
+        person="none",
+    )
+    assert sel_none["chosen_index"] == 2
+    assert "person_mismatch" in sel_none["all_scores"][0]["violations"]
+    assert "person_mismatch" in sel_none["all_scores"][1]["violations"]
+    assert "person_mismatch" not in sel_none["all_scores"][2]["violations"]
+
+    # person="we" allows "we"/"our" but penalizes singular "I"/"my"/"myself"
+    sel_we = cleanroom.select_best_translation_candidate(
+        [cand_fp_sing, cand_fp_plural],
+        source_text=src,
+        person="we",
+    )
+    assert sel_we["chosen_index"] == 1
+    assert "person_mismatch" in sel_we["all_scores"][0]["violations"]
+    assert "person_mismatch" not in sel_we["all_scores"][1]["violations"]
+
+    # no_anecdotes auto-defaults to True for reference/docs formats and triggers retry
+    cand_anec = (
+        "US data residency gets checked under the Type I audit with 60-second token rotation. "
+        "I plugged in my own API key and did some digging before April Fools."
+    )
+    sel_ref = cleanroom.select_best_translation_candidate(
+        [cand_anec, cand_clean],
+        source_text=src,
+        fmt="reference",
+        no_anecdotes=None,
+    )
+    assert sel_ref["chosen_index"] == 1
+    assert "anecdote_violation" in sel_ref["all_scores"][0]["violations"]
+    assert daytona_infer_server.DaytonaInferenceEngine._needs_quality_retry(
+        {"faithfulness": sel_ref["all_scores"][0]["faithfulness"], "guards": {"violations": ["anecdote_violation"]}},
+        long_doc=False,
+    ) is True
+
+
+def test_phase1_nli_k1_24sents_strict_pruning_avoid_candidates_and_warnings(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+    import contextlib
+    import math
+    import sys
+    from types import ModuleType, SimpleNamespace
+
+    # 1. NLI runs even when K == 1 and scores up to 24 sentences in chunks of 48 returning indexed dicts
+    class _FakeTensor:
+        def __init__(self, rows: list[list[float]]) -> None:
+            self._rows = rows
+
+        def float(self) -> "_FakeTensor":
+            return self
+
+        def cpu(self) -> "_FakeTensor":
+            return self
+
+        def tolist(self) -> list[list[float]]:
+            return self._rows
+
+    fake_torch = ModuleType("torch")
+    fake_torch.no_grad = contextlib.nullcontext  # type: ignore[attr-defined]
+    fake_nn = ModuleType("torch.nn")
+    fake_f = ModuleType("torch.nn.functional")
+
+    def _fake_softmax(t: _FakeTensor, dim: int = -1) -> _FakeTensor:
+        out: list[list[float]] = []
+        for row in t._rows:
+            m = max(row)
+            exps = [math.exp(v - m) for v in row]
+            s = sum(exps)
+            out.append([e / s for e in exps])
+        return _FakeTensor(out)
+
+    fake_f.softmax = _fake_softmax  # type: ignore[attr-defined]
+    fake_nn.functional = fake_f  # type: ignore[attr-defined]
+    fake_torch.nn = fake_nn  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.setitem(sys.modules, "torch.nn", fake_nn)
+    monkeypatch.setitem(sys.modules, "torch.nn.functional", fake_f)
+
+    seen_batches: list[int] = []
+
+    class _FakeNliModel:
+        def parameters(self):
+            yield SimpleNamespace(device="cpu")
+
+        def __call__(self, **enc):
+            seen_batches.append(len(enc["raw_hyps"]))
+            logits = []
+            for row_txt in enc["raw_hyps"]:
+                if "invented filler" in row_txt.lower():
+                    logits.append([0.1, -3.0, 2.5])  # (contra, entail, neutral) -> low entailment
+                else:
+                    logits.append([-2.0, 3.0, -1.0])  # high entailment
+            return SimpleNamespace(logits=_FakeTensor(logits))
+
+    class _FakeNliTokenizer:
+        def __call__(self, premises, hyps, **kwargs):
+            class _Enc(dict):
+                def to(self, _dev):
+                    return self
+
+            return _Enc(raw_hyps=list(hyps))
+
+    eng_nli = daytona_infer_server.DaytonaInferenceEngine(preferred_backend="vllm")
+    eng_nli.nli_model = _FakeNliModel()
+    eng_nli.nli_tokenizer = _FakeNliTokenizer()
+    eng_nli._nli_label_map = (0, 1, 2)
+
+    sents_20 = [f"Service worker {i} processes queue items deterministically." for i in range(19)]
+    sents_20.append("This completely invented filler sentence adds unsupported marketing claims here.")
+    single_cand = " ".join(sents_20)
+    nli_res = asyncio.run(
+        eng_nli._score_candidates_nli(
+            source_text="Service workers process queue items deterministically.",
+            candidates=[single_cand],
+        )
+    )
+    assert nli_res is not None and len(nli_res) == 1
+    assert sum(seen_batches) >= 20  # scored all 20 sentences (not capped at 8!)
+    unsup = nli_res[0]["unsupported_sentences"]
+    assert len(unsup) == 1
+    assert unsup[0]["index"] == 19
+    assert "invented filler" in unsup[0]["text"]
+    assert unsup[0]["entailment"] < 0.28
+    assert "contradiction" in unsup[0]
+
+    # 2. End-to-end infer() with strict=True, max_words, avoid/banned_strings (Law 1: NOT in prompt!),
+    #    return_candidates=3, and safe auto-pruning of standalone unsupported sentences
+    captured_prompts: list[str] = []
+
+    class _Phase1MockEngine(daytona_infer_server.DaytonaInferenceEngine):
+        def __init__(self) -> None:
+            super().__init__(base_model="Qwen/Qwen3.5-9B-Base", preferred_backend="vllm")
+            self.backend = "vllm"
+            self.call_count = 0
+
+        async def ensure_loaded(self) -> None:
+            return None
+
+        async def _prepare_adapter(self, voice_id, adapter_key, adapter_url):
+            return None, 0.0
+
+        async def _run_raw_generation(self, **kwargs):
+            self.call_count += 1
+            captured_prompts.append(kwargs["safe_prompt"])
+            if self.call_count == 1:
+                return (
+                    [
+                        "Prosode serves GET /v1/infer at 4 ms latency. That game changer works magic for everyone.",
+                        "Prosode serves GET /v1/infer at 4 ms latency. This extra invented filler sentence should be pruned cleanly.",
+                        "Prosode serves GET /v1/infer at 4 ms latency in production.",
+                        "GET /v1/infer runs at 4 ms latency on Prosode.",
+                    ],
+                    40,
+                    50,
+                    [16.0, 15.0, 14.0, 13.5],
+                    None,
+                )
+            return (
+                [
+                    "Prosode serves GET /v1/infer at 4 ms latency. This extra invented filler sentence should be pruned cleanly.",
+                    "Prosode runs GET /v1/infer with 4 ms latency across clusters.",
+                ],
+                40,
+                30,
+                [15.0, 14.0],
+                None,
+            )
+
+        async def _score_candidates_nli(self, *, source_text, candidates, glossary=None):
+            out = []
+            for c in candidates:
+                if "invented filler" in c:
+                    out.append({
+                        "contradiction_max": 0.04,
+                        "entailment_mean": 0.55,
+                        "unsupported_frac": 0.50,
+                        "unsupported_sentences": [{
+                            "index": 1,
+                            "text": "This extra invented filler sentence should be pruned cleanly.",
+                            "entailment": 0.08,
+                            "contradiction": 0.04,
+                        }],
+                    })
+                else:
+                    out.append({
+                        "contradiction_max": 0.02,
+                        "entailment_mean": 0.92,
+                        "unsupported_frac": 0.0,
+                        "unsupported_sentences": [],
+                    })
+            return out
+
+    eng = _Phase1MockEngine()
+    res = asyncio.run(
+        eng.infer(
+            voice_id="v_phase1",
+            source_text="Prosode serves GET /v1/infer at 4 ms latency.",
+            protected_spans=["GET /v1/infer"],
+            max_words=18,
+            avoid=["game changer"],
+            banned_strings=["works magic"],
+            return_candidates=3,
+            strict=True,
+        )
+    )
+    # Law 1: avoid / banned_strings MUST NEVER appear inside the base-model prompt
+    assert captured_prompts
+    for p in captured_prompts:
+        assert "game changer" not in p.lower()
+        assert "works magic" not in p.lower()
+        assert "(~9 words)" in p or "words)" in p
+    assert res["faithfulness"]["strict_passed"] is True
+    assert "game changer" not in res["text"].lower()
+    assert "candidates" in res and 2 <= len(res["candidates"]) <= 3
+    costs = [c["guard_cost"] for c in res["candidates"]]
+    assert costs == sorted(costs)
+    assert all({"text", "faithfulness", "guard_cost", "violations"} <= set(c.keys()) for c in res["candidates"])
+
+    # 3. Direct strict auto-pruning test: prunes safe standalone sentence, refuses to prune protected span
+    pruned_txt, pruned_fa, pruned_guards = cleanroom.apply_strict_postprocess(
+        text="Prosode serves GET /v1/infer at 4 ms latency. This extra invented filler sentence should be pruned cleanly.",
+        faithfulness={
+            "anchor_recall": 1.0,
+            "zero_hallucination": True,
+            "issues": ["unsupported_claim"],
+            "missing_urls": [],
+            "missing_protected_spans": [],
+            "unsupported_sentences": [{
+                "index": 1,
+                "text": "This extra invented filler sentence should be pruned cleanly.",
+                "entailment": 0.08,
+                "contradiction": 0.04,
+            }],
+        },
+        guards={"violations": []},
+        source_text="Prosode serves GET /v1/infer at 4 ms latency.",
+        protected_spans=["GET /v1/infer"],
+    )
+    assert pruned_txt == "Prosode serves GET /v1/infer at 4 ms latency."
+    assert pruned_guards["strict_pruned_sentences"] == [
+        "This extra invented filler sentence should be pruned cleanly."
+    ]
+    assert pruned_fa["strict_passed"] is True
+
+    # Must refuse to prune when unsupported sentence contains a protected span -> strict_passed=False
+    kept_txt, kept_fa, kept_guards = cleanroom.apply_strict_postprocess(
+        text="Prosode runs fast. Check GET /v1/infer for extra unsupported details today.",
+        faithfulness={
+            "anchor_recall": 1.0,
+            "zero_hallucination": True,
+            "issues": ["unsupported_claim"],
+            "missing_urls": [],
+            "missing_protected_spans": [],
+            "unsupported_sentences": [{
+                "index": 1,
+                "text": "Check GET /v1/infer for extra unsupported details today.",
+                "entailment": 0.08,
+                "contradiction": 0.04,
+            }],
+        },
+        guards={"violations": []},
+        source_text="Prosode runs fast with GET /v1/infer.",
+        protected_spans=["GET /v1/infer"],
+    )
+    assert "GET /v1/infer" in kept_txt
+    assert "strict_pruned_sentences" not in kept_guards
+    assert kept_fa["strict_passed"] is False
+
+    # 4. revise() with non-empty feedback emits loud deprecation warning across modes
+    warn_expected = (
+        "'feedback' is deprecated and ignored by pre-RLHF voice models; "
+        "pass positive 'replacement_facts' and/or 'avoid' instead."
+    )
+    rev_atomic = asyncio.run(
+        eng.revise(
+            draft="Prosode serves GET /v1/infer at 4 ms.",
+            mode="atomic",
+            replacements=[{"find": "4 ms", "replace": "3 ms"}],
+            feedback="make it punchier",
+            strict=True,
+            protected_spans=["GET /v1/infer"],
+        )
+    )
+    assert rev_atomic["warnings"] == [warn_expected]
+    assert rev_atomic["faithfulness"]["strict_passed"] is True
+
+    rev_full = asyncio.run(
+        eng.revise(
+            draft="Prosode serves GET /v1/infer at 4 ms latency.",
+            source_text="Prosode serves GET /v1/infer at 4 ms latency.",
+            mode="reroll_full",
+            feedback="please avoid game changer",
+            avoid=["game changer"],
+            return_candidates=2,
+            strict=True,
+            protected_spans=["GET /v1/infer"],
+        )
+    )
+    assert rev_full["warnings"] == [warn_expected]
+    assert "candidates" in rev_full and len(rev_full["candidates"]) <= 2
+
+    # reroll_span also emits feedback warning, passes avoid/strict/return_candidates, and never leaks avoid into prompt
+    rev_span = asyncio.run(
+        eng.revise(
+            draft="Intro paragraph stays verbatim.\n\nProsode serves GET /v1/infer at 4 ms latency.",
+            source_text="Intro paragraph stays verbatim.\n\nProsode serves GET /v1/infer at 4 ms latency.",
+            mode="reroll_span",
+            paragraph_index=1,
+            replacement_facts="Prosode serves GET /v1/infer at 4 ms latency.",
+            feedback="cut the fluff",
+            avoid=["game changer"],
+            return_candidates=2,
+            strict=True,
+            protected_spans=["GET /v1/infer"],
+        )
+    )
+    assert rev_span["revise_mode"] == "reroll_span"
+    assert rev_span["warnings"] == [warn_expected]
+    assert rev_span["text"].startswith("Intro paragraph stays verbatim.\n\n")
+    assert "candidates" in rev_span and 1 <= len(rev_span["candidates"]) <= 2
+    assert rev_span["faithfulness"]["strict_passed"] is True
+
+    # 5. strict=True triggers retry when batch 1 has unsupported_sentences, then auto-prunes if retry still has one
+    class _StrictRetryPruneEngine(_Phase1MockEngine):
+        async def _run_raw_generation(self, **kwargs):
+            self.call_count += 1
+            return (
+                [
+                    "Prosode handles GET /v1/infer in 4 ms flat. This extra invented filler sentence should be pruned cleanly."
+                ],
+                30,
+                25,
+                [15.0],
+                None,
+            )
+
+    eng_strict = _StrictRetryPruneEngine()
+    res_strict = asyncio.run(
+        eng_strict.infer(
+            voice_id="v_strict",
+            source_text="Prosode serves GET /v1/infer at 4 ms latency.",
+            protected_spans=["GET /v1/infer"],
+            num_candidates=1,
+            strict=True,
+        )
+    )
+    assert eng_strict.call_count == 2
+    assert res_strict["guards"].get("quality_retry_used") is True
+    assert res_strict["guards"].get("strict_pruned_sentences") == [
+        "This extra invented filler sentence should be pruned cleanly."
+    ]
+    assert res_strict["text"] == "Prosode handles GET /v1/infer in 4 ms flat."
+    assert res_strict["faithfulness"]["strict_passed"] is True
+
+    # 6. FastAPI InferRequest & ReviseRequest accept all new Phase 1 fields cleanly
+    ireq = daytona_infer_server.InferRequest(
+        source_text="Prosode serves GET /v1/infer at 4 ms latency.",
+        protected_spans=["GET /v1/infer"],
+        max_words=40,
+        person="none",
+        no_anecdotes=True,
+        strict=True,
+        avoid=["game changer"],
+        banned_strings=["works magic"],
+        return_candidates=3,
+    )
+    assert ireq.max_words == 40 and ireq.return_candidates == 3 and ireq.strict is True
+
+    rreq = daytona_infer_server.ReviseRequest(
+        draft="Prosode serves GET /v1/infer at 4 ms latency.",
+        protected_spans=["GET /v1/infer"],
+        max_words=40,
+        person="we",
+        no_anecdotes=True,
+        strict=True,
+        avoid=["game changer"],
+        banned_strings=["works magic"],
+        return_candidates=2,
+    )
+    assert rreq.person == "we" and rreq.return_candidates == 2 and rreq.strict is True
+
+
+def test_nli_lexical_grounding_prevents_technical_header_false_positive() -> None:
+    src = (
+        "The GitHub REST API rate limit for unauthenticated requests is 60 requests per hour. "
+        "Authenticated requests get 5,000 requests per hour. "
+        "Response headers X-RateLimit-Remaining and X-RateLimit-Reset report current quota."
+    )
+    verbatim_header = "Response headers X-RateLimit-Remaining and X-RateLimit-Reset report your current quota."
+    negated_header = "Response headers X-RateLimit-Remaining and X-RateLimit-Reset do not report current quota."
+    wrong_num = "Authenticated requests get 50,000 requests per hour."
+    invented = "I think it is fine for this sort of back-of-the-envelope calculation."
+
+    assert cleanroom.sentence_lexically_grounded(verbatim_header, src) is True
+    assert cleanroom.sentence_lexically_grounded(negated_header, src) is False
+    assert cleanroom.sentence_lexically_grounded(wrong_num, src) is False
+    assert cleanroom.sentence_lexically_grounded(invented, src) is False
+
+    # Reranker must clear a DeBERTa neutral false positive on verbatim technical headers
+    cand = (
+        "Unauthenticated GitHub REST API requests are limited to 60 requests per hour, while authenticated requests get 5,000 requests per hour. "
+        + verbatim_header
+    )
+    sel = cleanroom.select_best_translation_candidate(
+        [cand],
+        source_text=src,
+        nli_scores=[{
+            "contradiction_max": 0.0139,
+            "entailment_mean": 0.45,
+            "unsupported_frac": 0.50,
+            "unsupported_sentences": [{
+                "index": 1,
+                "text": verbatim_header,
+                "entailment": 0.0003,
+                "contradiction": 0.0139,
+            }],
+        }],
+    )
+    assert "unsupported_claim" not in sel["faithfulness"]["issues"]
+    assert not sel["faithfulness"].get("unsupported_sentences")
+
+    # Still flags genuinely invented claims even with low contradiction
+    cand_bad = cand + " " + invented
+    sel_bad = cleanroom.select_best_translation_candidate(
+        [cand_bad],
+        source_text=src,
+        target_words=60,
+        nli_scores=[{
+            "contradiction_max": 0.02,
+            "entailment_mean": 0.40,
+            "unsupported_frac": 0.33,
+            "unsupported_sentences": [{
+                "index": 2,
+                "text": invented,
+                "entailment": 0.01,
+                "contradiction": 0.02,
+            }],
+        }],
+    )
+    assert "unsupported_claim" in sel_bad["faithfulness"]["issues"]
+    assert len(sel_bad["faithfulness"].get("unsupported_sentences") or []) == 1
+
+
+def test_p0_qa_fixes_abbrev_split_nli_window_protected_trim_and_second_person() -> None:
+    # 1. Abbreviation-aware sentence splitter must not split on 'U.S.' or 'e.g.'
+    sents = cleanroom.split_sentences(
+        "The ACS publishes 1-year and 5-year estimates produced by the U.S. Census Bureau. "
+        "It covers small areas, e.g. census tracts and block groups."
+    )
+    assert len(sents) == 2
+    assert "U.S. Census Bureau." in sents[0]
+    assert "e.g. census tracts" in sents[1]
+
+    # 2. NLI sentence-level premise windowing activates above 65 words and picks the matching source sentences
+    long_acs = "\n".join([
+        "The American Community Survey publishes 1-year and 5-year estimates from the U.S. Census Bureau.",
+        "ACS 1-year estimates pool 12 months of survey responses for areas with populations of 65,000 or more.",
+        "ACS 5-year estimates pool 60 months of survey data down to census tracts and block groups.",
+        "Small towns and rural counties rely on 5-year estimates for reliable subgroup comparisons.",
+        "Every ACS estimate includes a published margin of error calculated at a 90% confidence level.",
+        "Do not compare overlapping 5-year ACS periods as independent statistical observations.",
+        "Complete methodology tables and release schedules live at https://www.census.gov/programs-surveys/acs.",
+    ])
+    win = daytona_infer_server.DaytonaInferenceEngine._select_nli_premise_window(
+        long_acs,
+        "Every ACS estimate comes with a published margin of error at a 90% confidence level.",
+    )
+    assert "90% confidence level" in win
+    assert len(win.split()) <= 135
+
+    # 3. Paraphrased sentence containing distinctive technical identifiers (X-RateLimit-Remaining) stays lexically grounded
+    gh_src = "Response headers X-RateLimit-Remaining and X-RateLimit-Reset report current quota."
+    paraphrased_hdr = "Remaining quota is exposed via the X-RateLimit-Remaining and X-RateLimit-Reset response headers."
+    assert cleanroom.sentence_lexically_grounded(paraphrased_hdr, gh_src) is True
+
+    # 4. trim_to_complete_sentences must preserve a trailing protected URL within max_words by dropping non-protected middle sentences
+    over_long = (
+        "The U.S. Census Bureau publishes 1-year and 5-year ACS estimates for areas of 65,000 or more. "
+        "This extra descriptive middle sentence adds background commentary about rural planning committees and local surveys. "
+        "Every estimate reports a 90% confidence level margin of error. "
+        "Full methodology schedules are published at https://www.census.gov/programs-surveys/acs."
+    )
+    trimmed = cleanroom.trim_to_complete_sentences(
+        over_long,
+        source_text=over_long,
+        max_words=42,
+        protected_spans=["65,000", "90%", "https://www.census.gov/programs-surveys/acs"],
+        hard_max_words=True,
+    )
+    assert trimmed is not None
+    assert len(trimmed.split()) <= 42
+    assert "https://www.census.gov/programs-surveys/acs" in trimmed
+    assert "65,000" in trimmed
+    assert "90%" in trimmed
+
+    # 5. person='none' penalizes unsolicited second-person 'you'/'your'
+    src_neutral = "Response headers X-RateLimit-Remaining and X-RateLimit-Reset report current quota."
+    cand_you = "You can check your current quota with the X-RateLimit-Remaining and X-RateLimit-Reset response headers."
+    cand_neutral = "The X-RateLimit-Remaining and X-RateLimit-Reset response headers report current quota."
+    sel_p = cleanroom.select_best_translation_candidate(
+        [cand_you, cand_neutral],
+        source_text=src_neutral,
+        person="none",
+    )
+    assert sel_p["chosen_index"] == 1
+    assert "person_mismatch" in sel_p["all_scores"][0]["violations"]
+    assert "person_mismatch" not in sel_p["all_scores"][1]["violations"]
+
+
+def test_multilingual_french_fixes_and_trailing_bare_url() -> None:
+    import asyncio
+    from types import SimpleNamespace
+
+    # 1. Language detection: catches French/Spanish/German/CJK without false-positiving on English (+ loanwords)
+    fr_src = (
+        "François a un projet ambitieux à Montréal pour aider les équipes françaises "
+        "à écrire des articles plus naturels sans perdre leurs données."
+    )
+    assert cleanroom.is_likely_non_english(fr_src) is True
+    assert cleanroom.is_likely_non_english("El equipo de Madrid trabaja con datos reales para clientes.") is True
+    assert cleanroom.is_likely_non_english("Das Team in München entwickelt ein neues Modell für Texte.") is True
+    assert cleanroom.is_likely_non_english("We met at a café to review the 2026 product roadmap.") is False
+
+    # 2. French 'a un' / 'a une' must NEVER be corrupted to 'an un'; English 'a user' stays 'a user'
+    assert "a un projet" in cleanroom._strip_ai_filler_preserving_grammar(fr_src)
+    assert "an un" not in cleanroom._strip_ai_filler_preserving_grammar(fr_src)
+    assert "a user" in cleanroom._strip_ai_filler_preserving_grammar("We built a user portal with a URL.")
+    assert "an infrastructure" in cleanroom._strip_ai_filler_preserving_grammar("We built a infrastructure layer.")
+
+    # 3. Unicode-aware tokenizers keep accented proper nouns & words intact (no false hallucinations or splits)
+    fr_cand = (
+        "À Montréal, François mène un projet pour permettre aux équipes françaises "
+        "d'écrire des articles naturels tout en gardant leurs données intactes."
+    )
+    fa_fr = cleanroom.audit_faithfulness_1to1(fr_src, fr_cand)
+    assert fa_fr["zero_hallucination"] is True, f"Unexpected French hallucination: {fa_fr}"
+    assert "Montréal" not in fa_fr["missing_anchors"]
+    assert "François" not in fa_fr["missing_anchors"]
+    assert cleanroom.non_anchor_4gram_copy_ratio(fr_src, fr_src) == 1.0
+
+    # 4. French 'me' must not trigger English person='none' mismatch
+    fr_me_src = "Il me dit que cette méthode fonctionne très bien pour les développeurs."
+    fr_me_cand = "Il me confirme que cette méthode fonctionne vraiment bien pour les développeurs."
+    sel_fr = cleanroom.select_best_translation_candidate(
+        [fr_me_cand],
+        source_text=fr_me_src,
+        person="none",
+    )
+    assert "person_mismatch" not in sel_fr["guards"]["violations"]
+
+    # 5. English-only NLI model must cleanly skip scoring on French text when multilingual NLI is disabled
+    eng = daytona_infer_server.DaytonaInferenceEngine(preferred_backend="vllm")
+    eng.nli_model_id = "cross-encoder/nli-deberta-v3-small"
+    eng.multilingual_nli_model_id = ""
+    eng.nli_model = SimpleNamespace(parameters=lambda: iter([SimpleNamespace(device="cpu")]))
+    eng.nli_tokenizer = object()
+    eng._nli_label_map = (0, 1, 2)
+    nli_fr = asyncio.run(eng._score_candidates_nli(source_text=fr_src, candidates=[fr_cand]))
+    assert nli_fr is None
+
+    # 6. Trailing bare URL is NOT a clipped ending, and over_max_words surfaces in faithfulness.issues
+    url_end = "See the following docs for methodology tables and schedules: https://www.census.gov/programs-surveys/acs"
+    assert cleanroom.has_clipped_ending(url_end, is_short_copy=False) is False
+    _, fa_strict, _ = cleanroom.apply_strict_postprocess(
+        text="This sentence has twelve words which definitely exceeds the strict eight word cap.",
+        faithfulness={"issues": [], "missing_urls": [], "missing_protected_spans": []},
+        guards={"violations": ["over_max_words"]},
+        source_text="This sentence exceeds eight words.",
+        max_words=8,
+    )
+    assert fa_strict["strict_passed"] is False
+    assert "over_max_words" in fa_strict["issues"]
+
+    # 7. Long voice_description (e.g. 941 chars saved by Worker's 1000-char cap) must pass Pydantic validation on InferRequest & ReviseRequest
+    long_desc = (
+        'Album and track criticism, third person throughout. Never "I," "me," "my," or "we" outside quoted lyrics. '
+        + ("Plain declarative sentences with documented production details only. " * 14)
+    )
+    assert len(long_desc) > 900
+    ireq_long = daytona_infer_server.InferRequest(source_text="Track 1 uses a dry snare.", voice_description=long_desc)
+    rreq_long = daytona_infer_server.ReviseRequest(draft="Track 1 uses a dry snare.", voice_description=long_desc)
+    assert len(ireq_long.voice_description) == len(long_desc)
+    assert len(rreq_long.voice_description) == len(long_desc)
+
+
+def test_french_literary_selector_v2_and_voice_edit_bypass() -> None:
+    # 1. French spelled-out numbers & literary times ('23 heures' -> 'vingt-trois heures' / 'minuit', '12' -> 'midi')
+    fr_time_src = "Tu arrives à la gare à 23 heures sous une pluie froide."
+    fr_time_cand = "Tu arrives à la gare à vingt-trois heures sous une pluie froide."
+    fa_time = cleanroom.audit_faithfulness_1to1(fr_time_src, fr_time_cand)
+    assert "23" not in fa_time["missing_anchors"]
+    assert cleanroom._anchor_number_in_text("24", "Il rentre chez lui à minuit.") is True
+    assert cleanroom._anchor_number_in_text("12", "Ils déjeunent ensemble à midi.") is True
+    assert cleanroom._anchor_number_in_text("42", "Il a quarante-deux ans.") is True
+
+    # 2. Per-bullet coverage catches silently dropped lowercase bullet #4 & beats shorter draft even if copy_4gram is 0.27
+    fr_4_bullets = "\n".join([
+        "- Tu marches lentement dans le couloir sombre de l'immeuble.",
+        "- Une ampoule grésille au plafond près de l'escalier.",
+        "- Tu sors tes clés de ta poche avec les mains gelées.",
+        "- Un chien aboie soudain derrière la porte vitrée du rez-de-chaussée.",
+    ])
+    cand_dropped_b4 = (
+        "Tu avances dans le couloir sombre de l'immeuble où une ampoule grésille près de l'escalier. "
+        "Tes mains gelées cherchent les clés dans ta poche."
+    )
+    cand_keeps_all_4 = (
+        "Tu avances à pas lents dans le couloir sombre de l'immeuble où une ampoule grésille près de l'escalier. "
+        "Tes mains gelées cherchent les clés au fond de ta poche tandis qu'un chien aboie derrière la porte vitrée du rez-de-chaussée."
+    )
+    fa_drop = cleanroom.audit_faithfulness_1to1(fr_4_bullets, cand_dropped_b4)
+    assert 3 in fa_drop["dropped_bullets"]
+    assert "dropped_bullet" in fa_drop["issues"]
+
+    fa_keep = cleanroom.audit_faithfulness_1to1(fr_4_bullets, cand_keeps_all_4)
+    assert fa_keep["dropped_bullets"] == []
+    assert fa_keep["copy_4gram"] <= 0.36
+
+    sel_fr = cleanroom.select_best_translation_candidate([cand_dropped_b4, cand_keeps_all_4], source_text=fr_4_bullets)
+    assert sel_fr["chosen_index"] == 1
+    assert "copy_ceiling" not in sel_fr["all_scores"][1]["violations"]
+
+    # 3. French POV flip guard catches tu -> je flips while preserving faithful tu prose
+    cand_pov_flip = (
+        "Je marche lentement dans le couloir sombre de l'immeuble, sous une ampoule qui grésille. "
+        "Je sors mes clés avec les mains gelées et un chien aboie derrière la porte vitrée."
+    )
+    assert cleanroom.detect_french_pov_flip(fr_4_bullets, cand_pov_flip) == "tu_to_je"
+    assert cleanroom.detect_french_pov_flip(fr_4_bullets, cand_keeps_all_4) is None
+    sel_pov = cleanroom.select_best_translation_candidate([cand_pov_flip, cand_keeps_all_4], source_text=fr_4_bullets)
+    assert sel_pov["chosen_index"] == 1
+    assert any(v.startswith("pov_flip:") for v in sel_pov["all_scores"][0]["violations"])
+
+    # 4. French sentence-start stopwords avoid false entities while still catching invented French first names
+    fr_invented_name = (
+        "Tu marches dans le couloir sombre avec Claire près de l'escalier. "
+        "Puis tu sors tes clés quand un chien aboie derrière la porte vitrée."
+    )
+    fa_name = cleanroom.audit_faithfulness_1to1(fr_4_bullets, fr_invented_name)
+    assert "Claire" in fa_name["hallucinated_tokens"]
+    assert "Puis" not in fa_name["hallucinated_tokens"]
+
+    # 5. User-approved cloud edits (voice_edit) bypass quote_block AND preserve 2x upsampling copies in clean_corpus
+    edit_with_quotes = (
+        'The opening track "Cold Concrete" pairs a dry drum machine with a single bass line. '
+        'The chorus repeats "No light on the stairs / No keys in the jar" over a low vocal harmony.'
+    )
+    rep = cleanroom.clean_corpus([
+        {"id": "edt_abc_w1", "source": "voice_edit", "text": edit_with_quotes},
+        {"id": "edt_abc_w2", "source": "voice_edit", "text": edit_with_quotes},
+    ])
+    assert rep["kept_count"] == 2
+    assert rep["reasons"].get("ok_voice_edit") == 2
+    assert rep["reasons"].get("quote_block", 0) == 0
+
+
+def test_universal_multilingual_de_cjk_es_pt_it_and_guillemets() -> None:
+    # 1. German capitalized nouns are NOT falsely flagged as hallucinated or missing proper-noun entities
+    de_src = (
+        "Der Regen fällt auf die nasse Straße und das alte Haus bleibt dunkel.\n"
+        "Du legst die Schlüssel auf den Tisch in der Küche neben das Fenster.\n"
+        "Die API antwortet in 14 ms ohne Fehler."
+    )
+    de_cand_ok = (
+        "Auf der nassen Straße fällt der Regen, während das Gebäude im Dunkeln liegt. "
+        "Am Abend legst du den Schlüsselbund in der Küche neben dem Fenster ab. "
+        "Die API reagiert in 14 ms fehlerfrei."
+    )
+    assert cleanroom.is_likely_german(de_src) is True
+    assert cleanroom.is_likely_non_english(de_src) is True
+    fa_de = cleanroom.audit_faithfulness_1to1(de_src, de_cand_ok)
+    assert fa_de["hallucinated_tokens"] == [], f"False German noun hallucinations: {fa_de}"
+    assert fa_de["missing_anchors"] == [], f"False German missing noun anchors: {fa_de}"
+    assert fa_de["dropped_bullets"] == []
+    el_ok, el_viols = cleanroom.entity_lock_check(de_src, de_cand_ok)
+    assert el_ok is True, f"entity_lock false positive on German nouns: {el_viols}"
+
+    # Still catches invented brands/acronyms/numbers in German!
+    de_cand_bad = de_cand_ok + " OpenAI nutzt dafür 99 ms."
+    fa_de_bad = cleanroom.audit_faithfulness_1to1(de_src, de_cand_bad)
+    assert "brand:openai" in fa_de_bad["hallucinated_tokens"]
+    assert "99" in fa_de_bad["hallucinated_tokens"]
+
+    # 2. CJK (Japanese) word-equivalent counts, sentence splitting, clipped ending, dropped bullets, dedup & 4-gram
+    ja_bullets = "\n".join([
+        "午前7時に東京駅を出発した新幹線は予定通り走っている。",
+        "窓の外では強い雨が街灯の下の舗道を濡らしている。",
+        "車内販売のコーヒーは350円で温かいまま提供された。",
+    ])
+    ja_good = (
+        "午前7時に東京駅を発った新幹線は定刻どおりに進んでいる。"
+        "車窓の外では強い雨が街灯に照らされた舗道を濡らしている。"
+        "車内販売の温かいコーヒーは350円だった。"
+    )
+    ja_dropped_b3 = (
+        "午前7時に東京駅を発った新幹線は定刻どおりに進んでいる。"
+        "車窓の外では強い雨が街灯に照らされた舗道を濡らしている。"
+    )
+    assert cleanroom.is_cjk_heavy(ja_good) is True
+    assert cleanroom.effective_word_count(ja_good) >= 25
+    assert len(cleanroom.split_sentences(ja_good)) == 3
+    assert cleanroom.has_clipped_ending(ja_good, is_short_copy=False) is False
+    assert cleanroom.has_clipped_ending("窓の外では強い雨が街灯の下の舗道を濡らして、", is_short_copy=False) is True
+    assert cleanroom.non_anchor_4gram_copy_ratio(ja_bullets, ja_good) > 0.0
+    assert cleanroom.has_duplicate_paragraphs(f"{ja_good}\n\n{ja_good}") is True
+
+    fa_ja_ok = cleanroom.audit_faithfulness_1to1(ja_bullets, ja_good)
+    assert fa_ja_ok["dropped_bullets"] == []
+    assert fa_ja_ok["anchor_recall"] == 1.0
+    fa_ja_drop = cleanroom.audit_faithfulness_1to1(ja_bullets, ja_dropped_b3)
+    assert 2 in fa_ja_drop["dropped_bullets"]
+    slop_ok, slop_viols, _ = cleanroom.editorial_slop_gate(ja_good, source_text=ja_bullets, min_words=14)
+    assert "too_short" not in slop_viols
+
+    # 3. ES / DE / PT / IT / CJK spelled-out numbers
+    assert cleanroom._anchor_number_in_text("23", "Llegó a casa a las veintitrés horas.") is True
+    assert cleanroom._anchor_number_in_text("23", "Er kam um dreiundzwanzig Uhr an.") is True
+    assert cleanroom._anchor_number_in_text("23", "Ele chegou às vinte e três horas.") is True
+    assert cleanroom._anchor_number_in_text("23", "Arrivò alle ventitré in punto.") is True
+    assert cleanroom._anchor_number_in_text("23", "二十三時に駅に着いた。") is True
+    assert cleanroom._anchor_number_in_text("42", "Tiene cuarenta y dos páginas.") is True
+    assert cleanroom._anchor_number_in_text("42", "Das Buch hat zweiundvierzig Seiten.") is True
+    assert cleanroom._anchor_number_in_text("42", "O livro tem quarenta e dois capítulos.") is True
+    assert cleanroom._anchor_number_in_text("42", "Il libro ha quarantadue pagine.") is True
+
+    # 4. European guillemets «...» and Japanese corner brackets 「...」 in detect_invented_quotes
+    fr_src_q = "Le maire a annoncé la fermeture du pont demain matin."
+    fr_cand_bad_q = "Le maire a déclaré « nous ne rouvrirons jamais ce vieux pont »."
+    assert len(cleanroom.detect_invented_quotes(fr_src_q, fr_cand_bad_q)) == 1
+    fr_src_q_ok = "Le maire a déclaré « fermeture du pont demain matin »."
+    assert cleanroom.detect_invented_quotes(fr_src_q_ok, fr_src_q_ok) == []
+    ja_cand_bad_q = "車掌は「次の駅で全員降りてください」と発表した。"
+    assert len(cleanroom.detect_invented_quotes(ja_bullets, ja_cand_bad_q)) == 1
+
+
+def test_anti_verbatim_echo_rephrase_short_and_retry() -> None:
+    import daytona_infer_server as dis
+
+    # 1. Short tweet in rephrase mode: fresh rewrite must decisively beat exact verbatim echo
+    tweet_src = "Most teams overcomplicate agent evals. Start with 20 real failure cases from prod."
+    tweet_echo = tweet_src
+    tweet_fresh = "Stop overengineering agent evals. Pull 20 actual prod failures and inspect them first."
+    sel = cleanroom.select_best_translation_candidate(
+        [tweet_echo, tweet_fresh],
+        source_text=tweet_src,
+        is_short_copy=True,
+    )
+    assert sel["chosen_index"] == 1
+    assert "verbatim_echo" in sel["all_scores"][0]["violations"]
+    assert "verbatim_echo" not in sel["all_scores"][1]["violations"]
+    assert sel["all_scores"][0]["passed_all"] is False
+
+    # 2. _needs_quality_retry fires when winning candidate is a verbatim echo
+    sel_echo_only = cleanroom.select_best_translation_candidate(
+        [tweet_echo],
+        source_text=tweet_src,
+        is_short_copy=True,
+    )
+    assert dis.DaytonaInferenceEngine._needs_quality_retry(sel_echo_only, long_doc=False) is True
+
+    # 3. Aggressive choppy note stripping removes English glue words while keeping anchors intact
+    prose_22w = (
+        "The biggest mistake teams make is that they ship an agent to production before they have "
+        "actually graded 20 real failure traces by hand."
+    )
+    choppy_aggr = cleanroom.strip_prose_to_choppy_notes(prose_22w, aggressive=True)
+    assert "20" in choppy_aggr
+    assert " the " not in f" {choppy_aggr.lower()} "
+    assert " that " not in f" {choppy_aggr.lower()} "
+    assert " actually " not in f" {choppy_aggr.lower()} "
+
+
+def test_adversarial_staging_p0_p1_regressions() -> None:
+    # 1. Paired-quote & short-leading-title is_quote_block fix (criticism with song titles + lyrics must PASS!)
+    criticism_leading_title = (
+        '"Porch Screen" pairs dry close-mic vocal delivery with sparse fingerpicked nylon guitar, '
+        'holding off the brushed snare until 2:14. That delayed entry heightens the tension behind '
+        '"count the moths until the fuse goes cold / nobody answers when the gravel shifts," '
+        'making the domestic stillness feel uneasy rather than soothing.'
+    )
+    assert cleanroom.is_quote_block(criticism_leading_title) is False
+    criticism_mid_title = (
+        'On the opening cut "Saltwater Static," the band layers dry drums under a low upright bass '
+        'before the chorus lands on "walk the pier before the harbor fog settles in."'
+    )
+    assert cleanroom.is_quote_block(criticism_mid_title) is False
+    real_pull_quote = '"Prosode completely transformed our entire content workflow across every channel and saved us twenty hours a week."'
+    assert cleanroom.is_quote_block(real_pull_quote) is True
+
+    # 2. CJK number anchors extract digits adjacent to kanji/units (午前7時, 350円, 3分, 7時12分)
+    ja_src = "午前7時に東京駅を出発した新幹線は3分遅れで、車内販売のコーヒーは350円で7時12分に通過した。"
+    ja_anc = cleanroom.extract_anchors(ja_src)
+    for num in ("7", "3", "350", "12"):
+        assert num in ja_anc["numbers"], f"Missing CJK number anchor {num}: {ja_anc}"
+
+    # 3. Guard-cost hierarchy: faithful high-copy draft MUST beat hallucinated low-copy draft
+    de_3_bullets = "\n".join([
+        "Um 23 Uhr fällt starker Regen auf die nasse Straße vor dem alten Haus.",
+        "Du legst die Schlüssel auf den Tisch in der Küche neben das Fenster.",
+        "Kurz vor Mitternacht schließt du das Fenster in der Küche und prüfst die API.",
+    ])
+    de_faithful_high_copy = (
+        "Um 23 Uhr fällt starker Regen auf die nasse Straße vor dem alten Haus. "
+        "Du legst die Schlüssel auf den Tisch in der Küche neben das Fenster. "
+        "Kurz vor Mitternacht schließt du das Fenster in der Küche und prüfst die API."
+    )
+    de_halluc_dropped_b3 = (
+        "Am späten Abend um 23 Uhr war die Straße vor dem Haus leer. "
+        "Ich schlich auf Zehenspitzen zum Fenster in der Küche und sah die Schlüssel auf dem Tisch."
+    )
+    # Also verify bullet-unique coverage catches dropped Bullet #3 even though Fenster/Küche appeared in Bullet #2!
+    fa_b3_drop = cleanroom.audit_faithfulness_1to1(de_3_bullets, de_halluc_dropped_b3)
+    assert 2 in fa_b3_drop["dropped_bullets"], f"Failed to catch dropped German Bullet #3: {fa_b3_drop}"
+    sel_hier = cleanroom.select_best_translation_candidate(
+        [de_halluc_dropped_b3, de_faithful_high_copy],
+        source_text=de_3_bullets,
+        nli_scores=[
+            {
+                "contradiction_max": 0.01,
+                "entailment_mean": 0.69,
+                "unsupported_frac": 0.25,
+                "unsupported_sentences": [{"index": 1, "text": "Ich schlich auf Zehenspitzen zum Fenster in der Küche und sah die Schlüssel auf dem Tisch."}],
+            },
+            {"contradiction_max": 0.001, "entailment_mean": 0.99, "unsupported_frac": 0.0, "unsupported_sentences": []},
+        ],
+    )
+    assert sel_hier["chosen_index"] == 1, f"Hallucinated candidate beat faithful candidate! {sel_hier['all_scores']}"
+
+    # 4. Explicit person="none" enforces third person EVEN when source contains "I" / "we", and strict_passed fails
+    src_fp = 'In my opinion, I was blown away by "Copper Wire." We rarely hear such razor-sharp basslines.'
+    cand_still_fp = 'In my opinion, I was blown away by "Copper Wire." Rarely have I heard such razor-sharp basslines.'
+    cand_third_p = '"Copper Wire" pairs razor-sharp basslines with tight percussion.'
+    sel_p = cleanroom.select_best_translation_candidate(
+        [cand_still_fp, cand_third_p],
+        source_text=src_fp,
+        person="none",
+    )
+    assert sel_p["chosen_index"] == 1
+    assert "person_mismatch" in sel_p["all_scores"][0]["violations"]
+    assert "person_mismatch" not in sel_p["all_scores"][1]["violations"]
+
+    # strict_passed MUST be False when person_mismatch or low_anchor_recall is present
+    _, fa_strict_bad, _ = cleanroom.apply_strict_postprocess(
+        text=cand_still_fp,
+        faithfulness=sel_p["all_scores"][0]["faithfulness"],
+        guards={"violations": list(sel_p["all_scores"][0]["violations"])},
+        source_text=src_fp,
+    )
+    assert fa_strict_bad["strict_passed"] is False
+
+    # 5. Unprompted '+' number inflation ('310' -> '310+') is caught as hallucinated number
+    fa_plus = cleanroom.audit_faithfulness_1to1(
+        "Within 48 hours, 310 external teams ran the benchmark.",
+        "Within 48 hours, 310+ external teams ran the benchmark.",
+    )
+    assert "310+" in fa_plus["hallucinated_tokens"]
+
+    # 6. strip_prose_to_choppy_notes never slices "$10 flat" across two separate bullets
+    dense_tweet = (
+        "Shipped Gen 3 adapters on https://prosode.dev with @_Jordan_Gibbs_ where extra voices "
+        "cost $10 flat and cut AI detector flags by 42% in staging tests."
+    )
+    notes_dense = cleanroom.strip_prose_to_choppy_notes(dense_tweet)
+    assert "$10 flat" in notes_dense, f"Midpoint split broke '$10 flat': {notes_dense}"
+
+
+def test_retry_tuning_temp_spread_and_person_none_framing() -> None:
+    import asyncio
+    import re
+    from types import SimpleNamespace
+    import daytona_infer_server as dis
+
+    # 1. person="none" strips first-person framing outside quotes while preserving quoted lyrics verbatim
+    src_fp = (
+        'In my opinion, I was blown away by "Copper Wire," where the singer belts '
+        '"I keep my eyes on the rail / bend the rail till the sparks hit wet concrete." '
+        'We rarely hear such razor-sharp basslines with relentless motorik drums.'
+    )
+    notes_none = cleanroom.strip_prose_to_choppy_notes(src_fp, person="none")
+    assert '"I keep my eyes on the rail / bend the rail till the sparks hit wet concrete."' in notes_none
+    unquoted = re.sub(r'"[^"\n]+"', " ", notes_none)
+    assert not re.search(r"\b(?:I|my|we)\b", unquoted, re.IGNORECASE), f"1st-person leaked in notes: {notes_none}"
+    assert "Copper Wire" in notes_none and "motorik" in notes_none
+
+    # 2. Low-temp return_candidates > 1 skips wasteful verbatim_echo retry when >=2 distinct candidates exist
+    sel_multi = {
+        "faithfulness": {"anchor_recall": 1.0, "issues": [], "hallucinated_tokens": []},
+        "guards": {"violations": ["verbatim_echo"], "clipped_ending": False},
+        "all_scores": [{"text": "Version A in French."}, {"text": "Version B in French with different rhythm."}],
+    }
+    assert dis.DaytonaInferenceEngine._needs_quality_retry(sel_multi, return_candidates=4, temperature=0.40) is False
+    assert dis.DaytonaInferenceEngine._needs_quality_retry(sel_multi, return_candidates=1, temperature=0.84) is True
+
+    # 3. vLLM temperature spread launches staggered temperatures [0.40, 0.48, 0.56, 0.64] in parallel
+    seen_temps: list[float] = []
+
+    class _FakeSpreadVllm:
+        async def generate(self, prompt, sp, request_id, lora_request=None):
+            seen_temps.append(float(sp.temperature))
+            yield SimpleNamespace(
+                prompt_token_ids=[1, 2, 3, 4],
+                outputs=[SimpleNamespace(index=0, text=f"Draft at t={sp.temperature}", token_ids=[1] * 8, cumulative_logprob=-16.0)],
+            )
+
+    eng = dis.DaytonaInferenceEngine()
+    eng.backend = "vllm"
+    eng.vllm_engine = _FakeSpreadVllm()
+    eng._build_vllm_sampling_params = lambda **kw: SimpleNamespace(**kw)  # type: ignore[method-assign]
+    cands, pt, ct, _, _ = asyncio.run(
+        eng._run_raw_generation(
+            safe_prompt="test prompt",
+            budget_info={"prompt_tokens_est": 4},
+            voice_id="v1",
+            adapter_dir=None,
+            adapter_key=None,
+            adapter_url=None,
+            eff_max_tokens=120,
+            temperature=0.40,
+            min_p=0.05,
+            repetition_penalty=1.05,
+            num_candidates=4,
+            stop_seqs=None,
+            temp_spread=True,
+        )
+    )
+    assert len(cands) == 4
+    assert sorted(seen_temps) == [0.4, 0.48, 0.56, 0.64]
+    assert pt == 4 and ct == 32
+
+
+
+

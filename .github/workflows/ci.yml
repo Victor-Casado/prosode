@@ -22,10 +22,10 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install pytest fastapi httpx pydantic
-      - name: Run backend unit tests
-        run: pytest engine/test_backend.py -v
-      - name: Syntax-check local MCP server
-        run: python -m py_compile mcp/local_mcp_server.py
+      - name: Run backend & V2 pure-user unit tests
+        run: pytest engine/test_backend.py engine/test_v2_engine_local.py -v
+      - name: Syntax-check engine & local MCP server
+        run: python -m py_compile engine/cleanroom.py engine/daytona_train_job.py engine/daytona_infer_server.py engine/prosode_cli.py mcp/local_mcp_server.py
 
   server-tests:
     name: Worker MCP & OAuth tests
