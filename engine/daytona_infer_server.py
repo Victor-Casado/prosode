@@ -55,6 +55,8 @@ from cleanroom import (  # noqa: E402
     DEFAULT_DECODE_CONFIG,
     HUMAN_FAITHFUL_V3_RECIPE,
     MAX_MODEL_LEN,
+    MODERN_FAITHFUL_RECIPES,
+    PROSODE_V2_RECIPE,
     TRANSLATION_STOP_SEQUENCES,
     TRANSLATOR_RECIPE_VERSION,
     V2_TRANSLATOR_RECIPE,
@@ -64,6 +66,7 @@ from cleanroom import (  # noqa: E402
     ZeroTellLogitsProcessor,
     _faithfulness_summary,
     apply_atomic_replacements,
+    apply_strict_postprocess,
     audit_faithfulness_1to1,
     build_prompt,
     build_revise_span_prompt,
@@ -72,14 +75,22 @@ from cleanroom import (  # noqa: E402
     build_vllm_logit_bias,
     clean_generated_text,
     compute_translation_max_tokens,
+    detect_modality_escalation,
+    effective_word_count,
     enforce_context_budget,
+    enforce_max_words_budget,
     ensure_anchors_in_notes,
     extract_forbidden_terms_from_feedback,
     format_glossary_block,
     infer_input_structure,
+    is_cjk_heavy,
+    is_likely_non_english,
     locate_target_span,
+    merge_forbidden_terms,
     select_best_candidate,
     select_best_translation_candidate,
+    sentence_lexically_grounded,
+    split_sentences,
     strip_prose_to_choppy_notes,
     validate_pure_base_model,
 )
@@ -87,6 +98,7 @@ from cleanroom import (  # noqa: E402
 SERVICE_NAME = "prosode-daytona-infer"
 DEFAULT_R2_BUCKET = "prosode-adapters"
 DEFAULT_NLI_MODEL = "cross-encoder/nli-deberta-v3-small"
+DEFAULT_MULTILINGUAL_NLI_MODEL = "MoritzLaurer/mDeBERTa-v3-base-mnli-xnli"
 LOCAL_ADAPTER_CACHE = Path(os.environ.get("PROSODE_ADAPTER_CACHE", "/tmp/prosode_adapters"))
 ALLOWED_INFER_MODES = ("auto", "translate", "facts")
 
@@ -116,7 +128,7 @@ def _looks_like_bullet_list(text: str) -> bool:
 def _resolve_prompt_and_mode(
     *,
     is_v2_translator: bool = False,
-    recipe_version: str = HUMAN_FAITHFUL_V3_RECIPE,
+    recipe_version: str = PROSODE_V2_RECIPE,
     mode: str,
     source_text: str | None,
     facts: str | None,
@@ -127,6 +139,7 @@ def _resolve_prompt_and_mode(
     context: str | None,
     glossary: dict[str, str] | list[str] | str | None = None,
     fallback_format: str = "post",
+    person: str = "auto",
 ) -> tuple[str, str, str, str, int]:
     """Build the exact prompt matching the adapter recipe & request mode.
 
@@ -148,7 +161,7 @@ def _resolve_prompt_and_mode(
 
     if eff_prompt:
         audit_src = eff_source or eff_facts or eff_prompt
-        tw = int(target_words) if (target_words and int(target_words) > 0) else max(4, len(audit_src.split()))
+        tw = int(target_words) if (target_words and int(target_words) > 0) else max(4, effective_word_count(audit_src))
         return eff_prompt, "raw_prompt", audit_src, eff_facts or eff_prompt, tw
 
     if not (eff_source or eff_facts):
@@ -159,6 +172,9 @@ def _resolve_prompt_and_mode(
         eff_recipe = V2_TRANSLATOR_RECIPE if is_v2_translator else "v1_legacy"
 
     audit_preview = eff_source or eff_facts or ""
+    eff_voice_desc = voice_description
+    if is_cjk_heavy(audit_preview) and "same language" not in (eff_voice_desc or "").lower():
+        eff_voice_desc = f"{(eff_voice_desc or '').strip()} (write in the same language as Notes)".strip()
     struct = infer_input_structure(
         audit_preview,
         requested_format=fmt,
@@ -168,13 +184,13 @@ def _resolve_prompt_and_mode(
     eff_fmt = struct["format"]
     structure_hint = struct["structure_hint"]
 
-    if eff_recipe == HUMAN_FAITHFUL_V3_RECIPE:
+    if eff_recipe in MODERN_FAITHFUL_RECIPES:
         audit_src = eff_source or eff_facts or ""
-        choppy_notes = strip_prose_to_choppy_notes(audit_src)
+        choppy_notes = strip_prose_to_choppy_notes(audit_src, person=person)
         tw = struct["target_words"]
         built = build_prompt(
             facts=choppy_notes,
-            voice=voice_description,
+            voice=eff_voice_desc,
             target_words=tw,
             fmt=eff_fmt,
             context=context,
@@ -196,10 +212,10 @@ def _resolve_prompt_and_mode(
 
         if use_translate:
             src_body = eff_source or eff_facts or ""
-            tw = int(target_words) if (target_words and int(target_words) > 0) else max(4, len(src_body.split()))
+            tw = int(target_words) if (target_words and int(target_words) > 0) else max(4, effective_word_count(src_body))
             built = build_translate_prompt(
                 source_draft=src_body,
-                voice=voice_description,
+                voice=eff_voice_desc,
                 target_words=tw,
                 fmt=eff_fmt,
                 context=context,
@@ -212,11 +228,11 @@ def _resolve_prompt_and_mode(
         tw = (
             int(target_words)
             if (target_words and int(target_words) > 0)
-            else max(12 if struct["is_short_copy"] else 40, int(round(len(facts_body.split()) * 1.25)))
+            else max(12 if struct["is_short_copy"] else 40, int(round(effective_word_count(facts_body) * 1.25)))
         )
         built = build_telegraphic_prompt(
             facts=facts_body,
-            voice=voice_description,
+            voice=eff_voice_desc,
             target_words=tw,
             fmt=eff_fmt,
             context=context,
@@ -229,11 +245,11 @@ def _resolve_prompt_and_mode(
     # Legacy v1 sparse-note adapter fallback
     facts_body = eff_facts or eff_source or ""
     tw = int(target_words) if (target_words and int(target_words) > 0) else (
-        max(4, len(eff_source.split())) if eff_source else 140
+        max(4, effective_word_count(eff_source)) if eff_source else 140
     )
     built = build_prompt(
         facts=facts_body,
-        voice=voice_description,
+        voice=eff_voice_desc,
         target_words=tw,
         fmt=eff_fmt,
         context=context,
@@ -242,6 +258,68 @@ def _resolve_prompt_and_mode(
     )
     audit_src = eff_source or facts_body
     return built, "legacy_v1", audit_src, facts_body, tw
+
+
+_VERBATIM_NEG_PREFIX_RE = re.compile(
+    r"(?:^|\s)(?:not|never|no|don't|doesn't|didn't|isn't|aren't|wasn't|weren't|won't|can't|cannot|without|neither|nor|hardly|rarely)\s+$"
+)
+
+
+def _normalize_verbatim_unit(text: str) -> str:
+    """Normalize text for exact-verbatim NLI bypass (lowercase, strip bullet prefixes, collapse spaces, strip trailing punct)."""
+    lines: list[str] = []
+    for ln in (text or "").splitlines():
+        s = re.sub(r"^\s*(?:[-*\u2022]|\d+[.)])\s+", "", ln).strip()
+        if s:
+            lines.append(s)
+    joined = " ".join(lines).lower()
+    joined = (
+        joined.replace("\u2019", "'")
+        .replace("\u2018", "'")
+        .replace("\u201c", '"')
+        .replace("\u201d", '"')
+    )
+    joined = re.sub(r"\s+", " ", joined).strip()
+    joined = re.sub(r"[.!?;:,。！？；：、]+$", "", joined).strip()
+    return joined
+
+
+def _is_exact_verbatim_source_match(sentence: str, source_text: str) -> bool:
+    """Return True when normalized sentence (>=12 chars) matches source_text or any source bullet/sentence verbatim."""
+    norm_s = _normalize_verbatim_unit(sentence)
+    if len(norm_s) < 12:
+        return False
+
+    def _safe_substr(needle: str, haystack: str) -> bool:
+        start = 0
+        while True:
+            pos = haystack.find(needle, start)
+            if pos == -1:
+                return False
+            end = pos + len(needle)
+            left_ok = pos == 0 or not haystack[pos - 1].isalnum()
+            right_ok = end == len(haystack) or not haystack[end].isalnum()
+            neg_before = bool(_VERBATIM_NEG_PREFIX_RE.search(haystack[max(0, pos - 24) : pos]))
+            if left_ok and right_ok and not neg_before:
+                return True
+            start = pos + 1
+
+    norm_src = _normalize_verbatim_unit(source_text)
+    if norm_src and _safe_substr(norm_s, norm_src):
+        return True
+
+    for ln in (source_text or "").splitlines():
+        clean_ln = re.sub(r"^\s*(?:[-*\u2022]|\d+[.)])\s+", "", ln).strip()
+        if not clean_ln:
+            continue
+        norm_ln = _normalize_verbatim_unit(clean_ln)
+        if norm_s == norm_ln or (norm_ln and _safe_substr(norm_s, norm_ln)):
+            return True
+        for sub_s in split_sentences(clean_ln):
+            norm_sub = _normalize_verbatim_unit(sub_s)
+            if norm_s == norm_sub or (norm_sub and _safe_substr(norm_s, norm_sub)):
+                return True
+    return False
 
 
 def is_warm_inference() -> bool:
@@ -288,7 +366,13 @@ def _make_r2_client() -> tuple[Any, str]:
         aws_access_key_id=ak,
         aws_secret_access_key=sk,
         region_name="auto",
-        config=Config(signature_version="s3v4", retries={"max_attempts": 3, "mode": "standard"}),
+        config=Config(
+            signature_version="s3v4",
+            connect_timeout=8,
+            read_timeout=20,
+            max_pool_connections=16,
+            retries={"max_attempts": 3, "mode": "standard"},
+        ),
     )
     return s3, bucket
 
@@ -353,14 +437,36 @@ def download_adapter_to_ssd(
             else:
                 _safe_extract_tar(raw, staging)
         else:
+            from boto3.s3.transfer import TransferConfig
+
             s3, bucket = _make_r2_client()
             key = adapter_key.lstrip("/")
+            xfer_cfg = TransferConfig(
+                multipart_threshold=8 * 1024 * 1024,
+                multipart_chunksize=16 * 1024 * 1024,
+                max_concurrency=8,
+                use_threads=True,
+            )
             if key.endswith(".tar.gz") or key.endswith(".tgz"):
-                raw = s3.get_object(Bucket=bucket, Key=key)["Body"].read()
-                _safe_extract_tar(raw, staging)
+                arc_path = staging / "_adapter.tar.gz"
+                s3.download_file(bucket, key, str(arc_path), Config=xfer_cfg)
+                with tarfile.open(str(arc_path), mode="r:*") as tf:
+                    dest_resolved = staging.resolve()
+                    for member in tf.getmembers():
+                        if not member.isfile():
+                            continue
+                        target = (staging / Path(member.name).name).resolve()
+                        if not str(target).startswith(str(dest_resolved)):
+                            continue
+                        extracted = tf.extractfile(member)
+                        if extracted is not None:
+                            target.write_bytes(extracted.read())
+                arc_path.unlink(missing_ok=True)
             elif key.endswith(".zip"):
-                raw = s3.get_object(Bucket=bucket, Key=key)["Body"].read()
-                _safe_extract_zip(raw, staging)
+                arc_path = staging / "_adapter.zip"
+                s3.download_file(bucket, key, str(arc_path), Config=xfer_cfg)
+                _safe_extract_zip(arc_path.read_bytes(), staging)
+                arc_path.unlink(missing_ok=True)
             else:
                 prefix = key.rstrip("/")
                 for fname in ("adapter_config.json", "adapter_model.safetensors", "prosode_meta.json"):
@@ -426,14 +532,62 @@ class DaytonaInferenceEngine:
         self._nli_lock = asyncio.Lock()
         self._nli_task: asyncio.Task[None] | None = None
         self._nli_failed = False
+        # Lazy-loaded multilingual NLI judge (mDeBERTa-v3-base-mnli-xnli) — 0ms impact on English cold start;
+        # loads on-demand in ~2s onto GPU on the first French/Spanish/German/etc. request!
+        self.multilingual_nli_model_id = (
+            os.environ.get("PROSODE_MULTILINGUAL_NLI_MODEL") or DEFAULT_MULTILINGUAL_NLI_MODEL
+        ).strip()
+        self.mnli_tokenizer: Any = None
+        self.mnli_model: Any = None
+        self._mnli_label_map: tuple[int, int, int] = (2, 0, 1)  # resolved dynamically from config.id2label
+        self._mnli_lock = asyncio.Lock()
+        self._mnli_failed = False
+        self._engine_dead = False
 
     @property
     def ready(self) -> bool:
-        return self.backend in ("vllm", "transformers")
+        if self._engine_dead:
+            return False
+        if self.backend == "vllm":
+            if self.vllm_engine is None:
+                return False
+            if bool(getattr(self.vllm_engine, "errored", False)):
+                self._engine_dead = True
+                return False
+            return True
+        return self.backend == "transformers" and self.hf_model is not None
+
+    @staticmethod
+    def _is_fatal_engine_error(exc: BaseException) -> bool:
+        cls_name = type(exc).__name__.lower()
+        msg = str(exc or "").lower()
+        fatal_markers = (
+            "enginedeaderror",
+            "enginecoreerror",
+            "outofmemoryerror",
+            "cuda out of memory",
+            "cuda error",
+            "cublas",
+            "worker died",
+            "engine died",
+            "background loop has errored",
+            "illegal memory access",
+        )
+        return any(m in cls_name or m in msg for m in fatal_markers)
+
+    def mark_engine_dead(self, reason: str) -> None:
+        self._engine_dead = True
+        self.backend = "unloaded"
+        self.vllm_engine = None
+        print(f"[{SERVICE_NAME}] FATAL engine error — marking unhealthy for sandbox replacement: {reason[:300]}", flush=True)
 
     @property
     def nli_ready(self) -> bool:
         return self.nli_model is not None and self.nli_tokenizer is not None
+
+    @property
+    def mnli_ready(self) -> bool:
+        return self.mnli_model is not None and self.mnli_tokenizer is not None
 
     def trigger_background_load(self) -> None:
         """Start loading model weights asynchronously without blocking the caller."""
@@ -494,11 +648,19 @@ class DaytonaInferenceEngine:
                 return
 
             t0 = time.perf_counter()
-            tok = AutoTokenizer.from_pretrained(self.nli_model_id)
-            mdl = AutoModelForSequenceClassification.from_pretrained(
-                self.nli_model_id,
-                dtype=(torch.float16 if use_cuda else torch.float32),
-            )
+            try:
+                tok = AutoTokenizer.from_pretrained(self.nli_model_id, local_files_only=True)
+                mdl = AutoModelForSequenceClassification.from_pretrained(
+                    self.nli_model_id,
+                    dtype=(torch.float16 if use_cuda else torch.float32),
+                    local_files_only=True,
+                )
+            except Exception:
+                tok = AutoTokenizer.from_pretrained(self.nli_model_id)
+                mdl = AutoModelForSequenceClassification.from_pretrained(
+                    self.nli_model_id,
+                    dtype=(torch.float16 if use_cuda else torch.float32),
+                )
             device = "cuda" if use_cuda else "cpu"
             mdl = mdl.to(device).eval()
 
@@ -525,16 +687,157 @@ class DaytonaInferenceEngine:
             self._nli_failed = True
             print(f"[{SERVICE_NAME}] NLI guard unavailable ({exc}); continuing without NLI reranker.", flush=True)
 
+    async def _ensure_mnli_loaded(self) -> None:
+        if not self.enable_nli_guard or self.mnli_ready or self._mnli_failed or not self.multilingual_nli_model_id:
+            return
+        async with self._mnli_lock:
+            if self.mnli_ready or self._mnli_failed:
+                return
+            await asyncio.to_thread(self._load_mnli_sync)
+
+    def _load_mnli_sync(self) -> None:
+        """Lazily load multilingual NLI judge (mDeBERTa-v3-base-mnli-xnli) on first non-English request."""
+        if not self.enable_nli_guard or self.mnli_ready or self._mnli_failed or not self.multilingual_nli_model_id:
+            return
+        try:
+            import torch
+            import torch.nn.functional as F
+            from transformers import AutoModelForSequenceClassification, AutoTokenizer
+
+            allow_cpu = os.environ.get("PROSODE_NLI_ALLOW_CPU", "false").strip().lower() in ("1", "true", "yes")
+            use_cuda = torch.cuda.is_available()
+            if not use_cuda and not allow_cpu:
+                self._mnli_failed = True
+                return
+
+            t0 = time.perf_counter()
+            os.environ.setdefault("HF_XET_HIGH_PERFORMANCE", "1")
+            try:
+                tok = AutoTokenizer.from_pretrained(self.multilingual_nli_model_id, local_files_only=True)
+                mdl = AutoModelForSequenceClassification.from_pretrained(
+                    self.multilingual_nli_model_id,
+                    dtype=(torch.float16 if use_cuda else torch.float32),
+                    local_files_only=True,
+                )
+            except Exception:
+                tok = AutoTokenizer.from_pretrained(self.multilingual_nli_model_id)
+                mdl = AutoModelForSequenceClassification.from_pretrained(
+                    self.multilingual_nli_model_id,
+                    dtype=(torch.float16 if use_cuda else torch.float32),
+                )
+            device = "cuda" if use_cuda else "cpu"
+            mdl = mdl.to(device).eval()
+
+            id2label = {int(k): str(v).lower() for k, v in getattr(mdl.config, "id2label", {}).items()}
+            con_idx = next((i for i, lbl in id2label.items() if "contra" in lbl), 2)
+            ent_idx = next((i for i, lbl in id2label.items() if "entail" in lbl), 0)
+            neu_idx = next((i for i, lbl in id2label.items() if "neut" in lbl), 1)
+
+            enc = tok(["Bonjour."], ["Bonjour."], return_tensors="pt", truncation=True, max_length=64).to(device)
+            with torch.no_grad():
+                _ = F.softmax(mdl(**enc).logits.float(), dim=-1)
+
+            self.mnli_tokenizer = tok
+            self.mnli_model = mdl
+            self._mnli_label_map = (con_idx, ent_idx, neu_idx)
+            load_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+            print(
+                f"[{SERVICE_NAME}] Multilingual NLI guard ready model={self.multilingual_nli_model_id} "
+                f"device={device} labels={id2label} load_ms={load_ms}",
+                flush=True,
+            )
+        except Exception as exc:
+            self._mnli_failed = True
+            print(f"[{SERVICE_NAME}] Multilingual NLI unavailable ({exc}); skipping NLI on non-English.", flush=True)
+
+    @staticmethod
+    def _select_nli_premise_window(premise: str, hypothesis: str, max_premise_words: int = 135) -> str:
+        """Select the top matching 2-3 source sentences/bullets (~60-135 words) for a hypothesis sentence.
+
+        nli-deberta-v3-small is trained on short SNLI/MNLI premises; feeding a 180-240w multi-fact
+        wall of text causes spurious 0.98 contradiction scores on later verbatim sentences. Matching
+        each hypothesis sentence to its best-overlapping source sentences keeps DeBERTa sharp and
+        accurate on both medium (~100-240w) and long (>240w) documents.
+        """
+        words = premise.split()
+        if effective_word_count(premise) <= 65:
+            return premise
+        # Prefer natural bullet lines / sentences from the source premise
+        raw_lines = [ln.strip() for ln in premise.splitlines() if ln.strip()]
+        units: list[str] = []
+        for ln in raw_lines:
+            ln_sents = split_sentences(ln)
+            if ln_sents:
+                units.extend(ln_sents)
+            else:
+                units.append(ln)
+        if len(units) <= 2:
+            if len(words) <= max_premise_words:
+                return premise
+            # Fallback to overlapping 85-word chunks for single-wall-of-text sources
+            units = []
+            for start in range(0, len(words), 65):
+                ch = " ".join(words[start : start + 90])
+                if ch:
+                    units.append(ch)
+                if start + 90 >= len(words):
+                    break
+        hyp_low = hypothesis.lower()
+        hyp_tokens = {
+            w
+            for w in re.findall(r"[^\W_]+(?:[-'_/][^\W_]+)*", hyp_low)
+            if len(w) >= 3
+        }
+        hyp_nums = set(re.findall(r"\d+(?:[.,]\d+)*", hyp_low))
+        if not hyp_tokens:
+            return " ".join(words[:max_premise_words])
+        scored: list[tuple[int, int, str]] = []
+        for idx, unit in enumerate(units):
+            u_low = unit.lower()
+            overlap = sum(2 if ("-" in tok or "_" in tok or "/" in tok) else 1 for tok in hyp_tokens if tok in u_low)
+            overlap += sum(3 for n in hyp_nums if n in u_low)
+            scored.append((overlap, -idx, unit))
+        scored.sort(reverse=True)
+        picked_indices: list[int] = []
+        total_w = 0
+        for ov, neg_idx, unit in scored:
+            if picked_indices and ov == 0:
+                break
+            uw = effective_word_count(unit)
+            if picked_indices and (total_w + uw > max_premise_words or len(picked_indices) >= 3):
+                break
+            picked_indices.append(-neg_idx)
+            total_w += uw
+        if not picked_indices:
+            return " ".join(words[:max_premise_words])
+        picked_indices.sort()
+        return " ".join(units[i] for i in picked_indices)
+
     def _score_candidates_nli_sync(
         self,
         *,
         source_text: str,
         candidates: list[str],
         glossary: dict[str, str] | list[str] | str | None = None,
-    ) -> list[dict[str, float]] | None:
-        """Score all K candidates in 1 GPU-batched forward pass against source_text (+ glossary)."""
-        if not self.nli_ready or not candidates or not (source_text or "").strip():
+    ) -> list[dict[str, Any]] | None:
+        """Score all K candidates in GPU-batched forward pass(es) against source_text (+ glossary)."""
+        if not candidates or not (source_text or "").strip():
             return None
+        non_en = is_likely_non_english(source_text)
+        nli_id_low = str(self.nli_model_id or "").lower()
+        primary_is_multilingual = any(tag in nli_id_low for tag in ("mdeberta", "xnli", "multilingual"))
+        if non_en and not primary_is_multilingual:
+            if not self.mnli_ready:
+                return None
+            active_model = self.mnli_model
+            active_tok = self.mnli_tokenizer
+            active_label_map = self._mnli_label_map
+        else:
+            if not self.nli_ready:
+                return None
+            active_model = self.nli_model
+            active_tok = self.nli_tokenizer
+            active_label_map = self._nli_label_map
         try:
             import torch
             import torch.nn.functional as F
@@ -543,66 +846,357 @@ class DaytonaInferenceEngine:
             glossary_txt = format_glossary_block(glossary) if glossary else ""
             if glossary_txt:
                 premise = f"{premise}\n{glossary_txt}"
+            premise_words = effective_word_count(premise)
+            use_sentence_window = premise_words > 65
 
             pairs: list[tuple[str, str]] = []
-            # Per candidate: (sent_start_idx, sent_count, full_pair_idx_or_None)
-            slices: list[tuple[int, int, int | None]] = []
+            # Per candidate: (sent_start_idx, unit_count, full_pair_idx_or_None, unit_orig_indices)
+            slices: list[tuple[int, int, int | None, list[int | None]]] = []
             for raw in candidates:
                 cleaned = clean_generated_text(raw, source_text=source_text, single_paragraph=False).strip()
                 if not cleaned:
-                    slices.append((len(pairs), 0, None))
+                    slices.append((len(pairs), 0, None, []))
                     continue
-                sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", cleaned) if s.strip()]
+                sents = split_sentences(cleaned)
                 if not sents:
                     sents = [cleaned]
-                # Cap sentences per candidate so a single batch stays < ~54 pairs (~20-35ms)
-                sents = sents[:8]
+                # Score up to 24 sentences per candidate (evenly sampled across long docs)
+                if len(sents) > 24:
+                    sample_idxs = sorted({round(i * (len(sents) - 1) / 23) for i in range(24)})
+                    sampled_items = [(i, sents[i]) for i in sample_idxs]
+                else:
+                    sampled_items = [(i, s) for i, s in enumerate(sents)]
+                # Keep all sampled main sentences, plus hedged compound sub-clauses (capped at 12 extra)
+                eval_units: list[tuple[str, int | None]] = [(s, idx) for idx, s in sampled_items]
+                seen_units: set[str] = {s for _, s in sampled_items}
+                extra_clauses = 0
+                for _, s in sampled_items:
+                    if extra_clauses >= 12:
+                        break
+                    sub_parts = [
+                        p.strip()
+                        for p in re.split(r",\s+(?:but|however|though|although|yet)\s+|;\s+", s, flags=re.IGNORECASE)
+                        if len(p.strip().split()) >= 4
+                    ]
+                    if len(sub_parts) > 1:
+                        for sp in sub_parts[:2]:
+                            if sp not in seen_units and extra_clauses < 12:
+                                seen_units.add(sp)
+                                eval_units.append((sp, None))
+                                extra_clauses += 1
                 s_start = len(pairs)
-                for s in sents:
-                    pairs.append((premise, s))
+                unit_orig_indices: list[int | None] = []
+                for unit_txt, orig_idx in eval_units:
+                    win_premise = self._select_nli_premise_window(premise, unit_txt) if use_sentence_window else premise
+                    pairs.append((win_premise, unit_txt))
+                    unit_orig_indices.append(orig_idx)
                 full_idx: int | None = None
-                if len(sents) > 1:
+                # Only run full-doc NLI pair on short sources/drafts where DeBERTa-small stays well-calibrated
+                if len(sents) > 1 and premise_words <= 85 and effective_word_count(cleaned) <= 85:
                     full_idx = len(pairs)
                     pairs.append((premise, cleaned))
-                slices.append((s_start, len(sents), full_idx))
+                slices.append((s_start, len(eval_units), full_idx, unit_orig_indices))
 
             if not pairs:
                 return None
 
-            device = next(self.nli_model.parameters()).device
-            con_idx, ent_idx, _ = self._nli_label_map
-            enc = self.nli_tokenizer(
-                [p[0] for p in pairs],
-                [p[1] for p in pairs],
-                return_tensors="pt",
-                padding=True,
-                truncation=True,
-                max_length=512,
-            ).to(device)
+            device = next(active_model.parameters()).device
+            con_idx, ent_idx, _ = active_label_map
+            probs: list[list[float]] = []
+            batch_size = 48
             with torch.no_grad():
-                probs = F.softmax(self.nli_model(**enc).logits.float(), dim=-1).cpu().tolist()
-            del enc
+                for start in range(0, len(pairs), batch_size):
+                    chunk = pairs[start : start + batch_size]
+                    enc = active_tok(
+                        [p[0] for p in chunk],
+                        [p[1] for p in chunk],
+                        return_tensors="pt",
+                        padding=True,
+                        truncation=True,
+                        max_length=512,
+                    ).to(device)
+                    probs.extend(F.softmax(active_model(**enc).logits.float(), dim=-1).cpu().tolist())
+                    del enc
 
-            out_scores: list[dict[str, float]] = []
-            for s_start, s_count, full_idx in slices:
+            out_scores: list[dict[str, Any]] = []
+            for s_start, s_count, full_idx, unit_orig_indices in slices:
                 if s_count == 0:
-                    out_scores.append({"contradiction_max": 0.0, "entailment_mean": 0.0, "unsupported_frac": 1.0})
+                    out_scores.append({
+                        "contradiction_max": 0.0,
+                        "entailment_mean": 0.0,
+                        "unsupported_frac": 1.0,
+                        "unsupported_sentences": [],
+                    })
                     continue
                 sent_probs = probs[s_start : s_start + s_count]
-                c_max = max(p[con_idx] for p in sent_probs)
+                unit_premises = [pairs[s_start + i][0] for i in range(s_count)]
+                unit_texts = [pairs[s_start + i][1] for i in range(s_count)]
+                # Exempt directly lexically grounded sentences ONLY when NLI does NOT detect contradiction
+                # (prevents subject/object swaps, role swaps, or causality upgrades from bypassing NLI!).
+                c_max = 0.0
+                e_sum = 0.0
+                unsup_count = 0
+                unsup_sents: list[dict[str, Any]] = []
+                for uprem, utxt, orig_idx, p in zip(unit_premises, unit_texts, unit_orig_indices, sent_probs):
+                    if _is_exact_verbatim_source_match(utxt, premise):
+                        e_sum += 1.0
+                        continue
+                    p_con = float(p[con_idx])
+                    p_ent = float(p[ent_idx])
+                    lex_grounded = sentence_lexically_grounded(utxt, premise)
+                    if lex_grounded and p_con < 0.25:
+                        e_sum += max(p_ent, 0.85)
+                        continue
+                    c_max = max(c_max, p_con)
+                    e_sum += p_ent
+                    if p_ent < 0.45 or p_con >= 0.45:
+                        unsup_count += 1
+                    if orig_idx is not None and effective_word_count(utxt) >= 5 and (p_con >= 0.45 or p_ent < 0.36):
+                        unsup_sents.append({
+                            "index": int(orig_idx),
+                            "text": utxt,
+                            "matched_source": uprem[:320],
+                            "entailment": round(p_ent, 4),
+                            "contradiction": round(p_con, 4),
+                        })
                 if full_idx is not None:
-                    c_max = max(c_max, probs[full_idx][con_idx])
-                e_mean = sum(p[ent_idx] for p in sent_probs) / s_count
-                unsup = sum(1 for p in sent_probs if p[ent_idx] < 0.45) / s_count
+                    full_con = float(probs[full_idx][con_idx])
+                    all_verbatim = all(_is_exact_verbatim_source_match(ut, premise) for ut in unit_texts)
+                    if (not all_verbatim) and (
+                        full_con >= 0.45 or not all(sentence_lexically_grounded(ut, premise) for ut in unit_texts)
+                    ):
+                        c_max = max(c_max, full_con)
+                e_mean = e_sum / s_count
+                unsup = unsup_count / s_count
                 out_scores.append({
                     "contradiction_max": round(float(c_max), 4),
                     "entailment_mean": round(float(e_mean), 4),
                     "unsupported_frac": round(float(unsup), 4),
+                    "unsupported_sentences": unsup_sents,
                 })
             return out_scores
         except Exception as exc:
             print(f"[{SERVICE_NAME}] NLI scoring skipped: {exc}", flush=True)
             return None
+
+    @staticmethod
+    def _select_best_source_sentence(premise: str, hypothesis: str) -> str:
+        """Select the single best-matching source sentence/bullet for reverse-NLI equivalence checks."""
+        raw_lines = [ln.strip() for ln in (premise or "").splitlines() if ln.strip()]
+        units: list[str] = []
+        for ln in raw_lines:
+            clean_ln = re.sub(r"^\s*[-*\u2022]\s+", "", ln).strip()
+            ln_sents = split_sentences(clean_ln)
+            if ln_sents:
+                units.extend(ln_sents)
+            elif clean_ln:
+                units.append(clean_ln)
+        if not units:
+            return (premise or "").strip()
+        if len(units) == 1:
+            return units[0]
+        hyp_low = (hypothesis or "").lower()
+        hyp_tokens = {
+            w for w in re.findall(r"[^\W_]+(?:[-'_/][^\W_]+)*", hyp_low) if len(w) >= 3
+        }
+        hyp_nums = set(re.findall(r"\d+(?:[.,]\d+)*", hyp_low))
+        best_u = units[0]
+        best_score = (-1.0, 0)
+        for idx, u in enumerate(units):
+            u_low = u.lower()
+            ov = sum(2.0 if ("-" in tok or "_" in tok or "/" in tok) else 1.0 for tok in hyp_tokens if tok in u_low)
+            ov += sum(3.0 for n in hyp_nums if n in u_low)
+            # Normalize slightly so a giant run-on line doesn't always beat a tight exact match
+            norm_ov = ov / max(1.0, math.sqrt(max(effective_word_count(u), 4)))
+            key = (norm_ov, -idx)
+            if key > best_score:
+                best_score = key
+                best_u = u
+        return best_u
+
+    def _audit_winner_sentences_bidirectional_sync(
+        self,
+        *,
+        source_text: str,
+        draft_text: str,
+        glossary: dict[str, str] | list[str] | str | None = None,
+        prefer_strong_nli: bool = False,
+    ) -> dict[str, Any] | None:
+        """Run fast bidirectional per-sentence NLI audit on the winning draft (~15-30ms on H100).
+
+        Forward pair: (matched_source_window -> output_sentence) catches invented claims, contradictions,
+          subject/object swaps, and causal/modality upgrades.
+        Reverse pair: (output_window_around_sentence -> best_matching_source_sentence) catches dropped
+          qualifiers/caveats without penalizing splitting one long source sentence into two output sentences.
+        """
+        cleaned = (draft_text or "").strip()
+        premise = (source_text or "").strip()
+        if not cleaned or not premise:
+            return None
+        non_en = is_likely_non_english(premise)
+        use_mnli = self.mnli_ready and (non_en or prefer_strong_nli)
+        if use_mnli:
+            active_model = self.mnli_model
+            active_tok = self.mnli_tokenizer
+            active_label_map = self._mnli_label_map
+            judge_name = "mdeberta"
+        elif self.nli_ready and not non_en:
+            active_model = self.nli_model
+            active_tok = self.nli_tokenizer
+            active_label_map = self._nli_label_map
+            judge_name = "deberta"
+        elif self.mnli_ready:
+            active_model = self.mnli_model
+            active_tok = self.mnli_tokenizer
+            active_label_map = self._mnli_label_map
+            judge_name = "mdeberta"
+        else:
+            return None
+
+        try:
+            import torch
+            import torch.nn.functional as F
+
+            full_premise = premise
+            glossary_txt = format_glossary_block(glossary) if glossary else ""
+            if glossary_txt:
+                full_premise = f"{full_premise}\n{glossary_txt}"
+
+            sents = split_sentences(cleaned)
+            if not sents:
+                sents = [cleaned]
+            if len(sents) > 24:
+                sample_idxs = sorted({round(i * (len(sents) - 1) / 23) for i in range(24)})
+                sampled = [(i, sents[i]) for i in sample_idxs]
+            else:
+                sampled = [(i, s) for i, s in enumerate(sents)]
+
+            fwd_pairs: list[tuple[str, str]] = []
+            rev_pairs: list[tuple[str, str]] = []
+            meta_rows: list[tuple[int, str, str, str]] = []
+
+            use_win = effective_word_count(full_premise) > 65
+            for orig_idx, s_txt in sampled:
+                win_prem = self._select_nli_premise_window(full_premise, s_txt, max_premise_words=115) if use_win else full_premise
+                best_src = self._select_best_source_sentence(premise, s_txt)
+                # Reverse premise includes neighboring output sentence(s) so splitting 1 source sentence into 2
+                # crisp output sentences does not false-flag 'dropped_qualifier'.
+                lo = max(0, orig_idx - 1)
+                hi = min(len(sents), orig_idx + 2)
+                cand_win = " ".join(sents[lo:hi])
+                fwd_pairs.append((win_prem, s_txt))
+                rev_pairs.append((cand_win, best_src))
+                meta_rows.append((orig_idx, s_txt, win_prem, best_src))
+
+            all_pairs = fwd_pairs + rev_pairs
+            device = next(active_model.parameters()).device
+            con_idx, ent_idx, _ = active_label_map
+            probs: list[list[float]] = []
+            batch_size = 48
+            with torch.no_grad():
+                for start in range(0, len(all_pairs), batch_size):
+                    chunk = all_pairs[start : start + batch_size]
+                    enc = active_tok(
+                        [p[0] for p in chunk],
+                        [p[1] for p in chunk],
+                        return_tensors="pt",
+                        padding=True,
+                        truncation=True,
+                        max_length=512,
+                    ).to(device)
+                    probs.extend(F.softmax(active_model(**enc).logits.float(), dim=-1).cpu().tolist())
+                    del enc
+
+            n_s = len(sampled)
+            fwd_probs = probs[:n_s]
+            rev_probs = probs[n_s:]
+
+            audit_rows: list[dict[str, Any]] = []
+            drift_rows: list[dict[str, Any]] = []
+
+            for (orig_idx, s_txt, win_prem, best_src), fp, rp in zip(meta_rows, fwd_probs, rev_probs):
+                if _is_exact_verbatim_source_match(s_txt, premise):
+                    fwd_con = 0.0
+                    fwd_ent = 1.0
+                    rev_ent = 1.0
+                    status = "grounded"
+                    reason: str | None = None
+                else:
+                    fwd_con = float(fp[con_idx])
+                    fwd_ent = float(fp[ent_idx])
+                    rev_con = float(rp[con_idx])
+                    rev_ent = float(rp[ent_idx])
+
+                    mod_esc = detect_modality_escalation(best_src, s_txt) or detect_modality_escalation(win_prem, s_txt)
+                    lex_ok = sentence_lexically_grounded(s_txt, win_prem) and fwd_con < 0.25 and (not mod_esc)
+                    s_wc = effective_word_count(s_txt)
+                    src_wc = effective_word_count(best_src)
+
+                    status = "grounded"
+                    reason = None
+                    if fwd_con >= 0.45:
+                        status = "contradiction"
+                        reason = "contradiction"
+                    elif mod_esc:
+                        status = "drift"
+                        reason = "modality_shift"
+                    elif (not lex_ok) and s_wc >= 5 and fwd_ent < 0.36:
+                        status = "unsupported"
+                        reason = "unsupported_claim"
+                    elif rev_con >= 0.55 and (not lex_ok):
+                        status = "drift"
+                        reason = "meaning_shift"
+                    elif (not lex_ok) and src_wc >= 8 and s_wc >= 5 and rev_ent < 0.20 and fwd_ent < 0.65:
+                        status = "drift"
+                        reason = "dropped_qualifier"
+
+                row: dict[str, Any] = {
+                    "index": int(orig_idx),
+                    "sentence": s_txt,
+                    "matched_source": best_src[:320],
+                    "status": status,
+                    "entailment": round(fwd_ent, 4),
+                    "contradiction": round(fwd_con, 4),
+                    "reverse_entailment": round(rev_ent, 4),
+                }
+                if reason:
+                    row["reason"] = reason
+                audit_rows.append(row)
+                if status != "grounded":
+                    drift_rows.append(row)
+
+            return {
+                "judge": judge_name,
+                "sentence_audit": audit_rows,
+                "drift_sentences": drift_rows,
+            }
+        except Exception as exc:
+            print(f"[{SERVICE_NAME}] Bidirectional sentence audit skipped: {exc}", flush=True)
+            return None
+
+    async def _audit_winner_sentences_bidirectional(
+        self,
+        *,
+        source_text: str,
+        draft_text: str,
+        glossary: dict[str, str] | list[str] | str | None = None,
+        prefer_strong_nli: bool = False,
+    ) -> dict[str, Any] | None:
+        if not self.enable_nli_guard or not (source_text or "").strip() or not (draft_text or "").strip():
+            return None
+        non_en = is_likely_non_english(source_text)
+        if (non_en or prefer_strong_nli) and not self.mnli_ready and not self._mnli_failed:
+            try:
+                await asyncio.wait_for(self._ensure_mnli_loaded(), timeout=20.0)
+            except Exception:
+                pass
+        return await asyncio.to_thread(
+            self._audit_winner_sentences_bidirectional_sync,
+            source_text=source_text,
+            draft_text=draft_text,
+            glossary=glossary,
+            prefer_strong_nli=prefer_strong_nli,
+        )
 
     async def _score_candidates_nli(
         self,
@@ -610,18 +1204,32 @@ class DaytonaInferenceEngine:
         source_text: str,
         candidates: list[str],
         glossary: dict[str, str] | list[str] | str | None = None,
-    ) -> list[dict[str, float]] | None:
-        if not self.enable_nli_guard or self._nli_failed or len(candidates) < 2:
+    ) -> list[dict[str, Any]] | None:
+        if not self.enable_nli_guard or not candidates:
             return None
-        if not self.nli_ready:
-            self.trigger_nli_background_load()
-            if self._nli_task is not None and not self._nli_task.done():
+        non_en = is_likely_non_english(source_text)
+        nli_id_low = str(self.nli_model_id or "").lower()
+        primary_is_multilingual = any(tag in nli_id_low for tag in ("mdeberta", "xnli", "multilingual"))
+        if non_en and not primary_is_multilingual:
+            if not self.mnli_ready and not self._mnli_failed:
                 try:
-                    await asyncio.wait_for(asyncio.shield(self._nli_task), timeout=8.0)
+                    await asyncio.wait_for(self._ensure_mnli_loaded(), timeout=25.0)
                 except Exception:
                     return None
-        if not self.nli_ready:
-            return None
+            if not self.mnli_ready:
+                return None
+        else:
+            if self._nli_failed:
+                return None
+            if not self.nli_ready:
+                self.trigger_nli_background_load()
+                if self._nli_task is not None and not self._nli_task.done():
+                    try:
+                        await asyncio.wait_for(asyncio.shield(self._nli_task), timeout=8.0)
+                    except Exception:
+                        return None
+            if not self.nli_ready:
+                return None
         return await asyncio.to_thread(
             self._score_candidates_nli_sync,
             source_text=source_text,
@@ -630,6 +1238,64 @@ class DaytonaInferenceEngine:
         )
 
     def _load_sync(self) -> None:
+        # Start fast parallel hf-xet base-model prefetch IMMEDIATELY (overlapped with transformers/vllm imports)
+        # so 19.3GB Qwen3.5-9B-Base shards land on local NVMe in ~10s at ~1.9 GB/s instead of stalling on FUSE!
+        import threading
+
+        prefetch_result: dict[str, Any] = {"path": None, "ms": 0.0, "err": None}
+
+        def _bg_prefetch_model() -> None:
+            if os.environ.get("HF_HUB_OFFLINE", "").strip().lower() in ("1", "true", "yes"):
+                return
+            if Path(self.base_model).is_dir():
+                prefetch_result["path"] = self.base_model
+                return
+            t_pf = time.perf_counter()
+            try:
+                from huggingface_hub import snapshot_download
+
+                # If snapshot ENTRYPOINT (prosode-infer-v5) is already prefetching base weights in the
+                # background at container boot, wait cleanly for it instead of double-downloading!
+                pf_lock = Path("/tmp/prosode_prefetch.lock")
+                pf_done = Path("/tmp/prosode_prefetch.done")
+                if pf_lock.exists() and not pf_done.exists():
+                    wait_deadline = time.perf_counter() + 35.0
+                    while pf_lock.exists() and not pf_done.exists() and time.perf_counter() < wait_deadline:
+                        time.sleep(0.25)
+                # Check if local cache already contains ALL safetensors shards (zero network needed)
+                try:
+                    local_dir = snapshot_download(self.base_model, local_files_only=True)
+                    ld_path = Path(local_dir)
+                    idx_file = ld_path / "model.safetensors.index.json"
+                    if idx_file.is_file():
+                        req_shards = set((json.loads(idx_file.read_text(encoding="utf-8")).get("weight_map") or {}).values())
+                        all_present = bool(req_shards) and all((ld_path / s).is_file() for s in req_shards)
+                    else:
+                        all_present = (ld_path / "model.safetensors").is_file()
+                    if all_present:
+                        prefetch_result["path"] = local_dir
+                        prefetch_result["ms"] = round((time.perf_counter() - t_pf) * 1000.0, 1)
+                        return
+                except Exception:
+                    pass
+                os.environ.setdefault("HF_XET_HIGH_PERFORMANCE", "1")
+                dl_dir = snapshot_download(
+                    self.base_model,
+                    allow_patterns=["*.safetensors", "*.json", "tokenizer*", "vocab*", "merges*"],
+                )
+                prefetch_result["path"] = dl_dir
+                prefetch_result["ms"] = round((time.perf_counter() - t_pf) * 1000.0, 1)
+                print(
+                    f"[{SERVICE_NAME}] Prefetched {self.base_model} via hf-xet -> {dl_dir} "
+                    f"in {prefetch_result['ms']}ms",
+                    flush=True,
+                )
+            except Exception as exc:
+                prefetch_result["err"] = str(exc)
+
+        prefetch_thread = threading.Thread(target=_bg_prefetch_model, daemon=True)
+        prefetch_thread.start()
+
         # Container-safe shims (httpx2/brotli & disable Triton kernelize without gcc)
         try:
             import brotli
@@ -664,7 +1330,13 @@ class DaytonaInferenceEngine:
         from transformers import AutoTokenizer
 
         t0 = time.perf_counter()
-        self.tokenizer = AutoTokenizer.from_pretrained(self.base_model, trust_remote_code=True)
+        try:
+            # Prefer baked local tokenizer files first (0.1s, avoids waiting on network)
+            self.tokenizer = AutoTokenizer.from_pretrained(
+                self.base_model, trust_remote_code=True, local_files_only=True
+            )
+        except Exception:
+            self.tokenizer = AutoTokenizer.from_pretrained(self.base_model, trust_remote_code=True)
         if self.tokenizer.pad_token is None:
             self.tokenizer.pad_token = self.tokenizer.eos_token
         # Ban ONLY punctuation (em-dashes, en-dashes, '--', curly quotes) at decode time.
@@ -693,12 +1365,15 @@ class DaytonaInferenceEngine:
 
                 from vllm import AsyncEngineArgs, AsyncLLMEngine
 
+                # Wait for overlapped hf-xet weight prefetch to finish so EngineCore loads 100% from local NVMe!
+                prefetch_thread.join(timeout=180.0)
+                resolved_model = str(prefetch_result.get("path") or self.base_model)
                 arg_fields = {f.name for f in dataclasses.fields(AsyncEngineArgs)}
                 enforce_eager = os.environ.get("VLLM_ENFORCE_EAGER", "false").strip().lower() in (
                     "1", "true", "yes"
                 )
                 engine_kwargs: dict[str, Any] = {
-                    "model": self.base_model,
+                    "model": resolved_model,
                     "dtype": "bfloat16",
                     "enable_lora": True,
                     "max_lora_rank": 32,
@@ -706,10 +1381,16 @@ class DaytonaInferenceEngine:
                     "max_model_len": MAX_MODEL_LEN,
                     "enable_prefix_caching": True,
                     "trust_remote_code": True,
-                    "gpu_memory_utilization": float(os.environ.get("VLLM_GPU_MEM_UTIL", "0.84")),
+                    "gpu_memory_utilization": float(os.environ.get("VLLM_GPU_MEM_UTIL", "0.80")),
                 }
                 if "max_num_seqs" in arg_fields:
                     engine_kwargs["max_num_seqs"] = int(os.environ.get("VLLM_MAX_NUM_SEQS", "32"))
+                if "max_num_batched_tokens" in arg_fields:
+                    engine_kwargs["max_num_batched_tokens"] = int(
+                        os.environ.get("VLLM_MAX_NUM_BATCHED_TOKENS", "16384")
+                    )
+                if "enable_chunked_prefill" in arg_fields:
+                    engine_kwargs["enable_chunked_prefill"] = True
                 if "language_model_only" in arg_fields:
                     engine_kwargs["language_model_only"] = True
                 if "gdn_prefill_backend" in arg_fields:
@@ -718,14 +1399,14 @@ class DaytonaInferenceEngine:
                     engine_kwargs["enforce_eager"] = True
                 elif "compilation_config" in arg_fields:
                     # Skip slow 37s inductor compile (mode=0) while capturing FULL decode CUDA graphs
-                    # for small K=1..16 batches -> 1.8s (60w) / 4.9s (200w) warm K=6 latency!
+                    # for K=1..8 batches (covers adaptive K=2,3,4,6 cleanly and boots faster than capturing 12/16).
                     try:
                         from vllm.config import CompilationConfig, CUDAGraphMode
 
                         engine_kwargs["compilation_config"] = CompilationConfig(
                             mode=0,
                             cudagraph_mode=CUDAGraphMode.FULL_DECODE_ONLY,
-                            cudagraph_capture_sizes=[1, 2, 4, 6, 8, 12, 16],
+                            cudagraph_capture_sizes=[1, 2, 3, 4, 6, 8],
                         )
                     except Exception:
                         engine_kwargs["enforce_eager"] = False
@@ -958,46 +1639,100 @@ class DaytonaInferenceEngine:
         repetition_penalty: float,
         num_candidates: int,
         stop_seqs: list[str] | None,
+        temp_spread: bool = False,
     ) -> tuple[list[str], int, int, list[float] | None, list[dict[str, float]] | None]:
         k = max(1, min(int(num_candidates), 12))
         cand_ppls: list[float] | None = None
         cand_logit_scores: list[dict[str, float]] | None = None
 
         if self.backend == "vllm":
-            from vllm.lora.request import LoRARequest
-
             lora_req = None
             if adapter_dir is not None:
+                from vllm.lora.request import LoRARequest
+
                 cache_key = adapter_key or adapter_url or voice_id
                 lora_req = LoRARequest(
                     lora_name=f"{voice_id}:{cache_key[-24:]}",
                     lora_int_id=self._get_lora_int_id(cache_key),
                     lora_path=str(adapter_dir),
                 )
-            sampling_params = self._build_vllm_sampling_params(
-                max_tokens=eff_max_tokens,
-                temperature=temperature,
-                min_p=min_p,
-                repetition_penalty=repetition_penalty,
-                num_candidates=k,
-                stop_sequences=stop_seqs,
-            )
-            req_id = f"prosode_{uuid.uuid4().hex}"
-            final_output = None
-            async for req_output in self.vllm_engine.generate(
-                safe_prompt,
-                sampling_params,
-                request_id=req_id,
-                lora_request=lora_req,
-            ):
-                final_output = req_output
+            # When caller requests multiple candidates at low temperature (<= 0.55), stagger per-candidate
+            # temperatures in parallel via vLLM continuous batching so return_candidates: 4 yields genuinely
+            # distinct variations instead of deduplicating 3 identical copies down to 1.
+            use_spread = bool(temp_spread and k >= 2 and 0.0 < float(temperature) <= 0.55)
+            if use_spread:
+                base_t = float(temperature)
+                step = 0.08
+                temp_ladder = [round(min(0.78, base_t + i * step), 3) for i in range(k)]
 
-            if final_output is None or not final_output.outputs:
+                async def _gen_one(slot: int, t_val: float) -> tuple[Any, Any]:
+                    sp_one = self._build_vllm_sampling_params(
+                        max_tokens=eff_max_tokens,
+                        temperature=t_val,
+                        min_p=min_p,
+                        repetition_penalty=repetition_penalty,
+                        num_candidates=1,
+                        stop_sequences=stop_seqs,
+                    )
+                    rid = f"prosode_{uuid.uuid4().hex}_{slot}"
+                    last_req = None
+                    last_item = None
+                    async for ro in self.vllm_engine.generate(
+                        safe_prompt,
+                        sp_one,
+                        request_id=rid,
+                        lora_request=lora_req,
+                    ):
+                        last_req = ro
+                        outs = getattr(ro, "outputs", None) or []
+                        if outs:
+                            last_item = outs[0]
+                    return last_req, last_item
+
+                spread_res = await asyncio.wait_for(
+                    asyncio.gather(*(_gen_one(i, tv) for i, tv in enumerate(temp_ladder))),
+                    timeout=82.0,
+                )
+                all_outputs = [item for _, item in spread_res if item is not None]
+                final_output = next((ro for ro, _ in spread_res if ro is not None), None)
+            else:
+                sampling_params = self._build_vllm_sampling_params(
+                    max_tokens=eff_max_tokens,
+                    temperature=temperature,
+                    min_p=min_p,
+                    repetition_penalty=repetition_penalty,
+                    num_candidates=k,
+                    stop_sequences=stop_seqs,
+                )
+                req_id = f"prosode_{uuid.uuid4().hex}"
+                final_output = None
+                # In vLLM V1, when n > 1, earlier-finishing candidates stop appearing in later
+                # streamed RequestOutput chunks; accumulate by output.index so ALL K candidates
+                # (especially the crispest/shortest ones that hit EOS first!) are preserved.
+                async def _consume_vllm_stream() -> tuple[Any, dict[int, Any]]:
+                    last_ro = None
+                    by_idx: dict[int, Any] = {}
+                    async for req_output in self.vllm_engine.generate(
+                        safe_prompt,
+                        sampling_params,
+                        request_id=req_id,
+                        lora_request=lora_req,
+                    ):
+                        last_ro = req_output
+                        for out_item in getattr(req_output, "outputs", None) or []:
+                            idx_key = getattr(out_item, "index", len(by_idx))
+                            by_idx[int(idx_key)] = out_item
+                    return last_ro, by_idx
+
+                final_output, outputs_by_index = await asyncio.wait_for(_consume_vllm_stream(), timeout=82.0)
+
+                all_outputs = [outputs_by_index[i] for i in sorted(outputs_by_index)]
+            if final_output is None or not all_outputs:
                 raise RuntimeError("vLLM engine returned no completion outputs.")
 
-            raw_candidates = [o.text for o in final_output.outputs]
+            raw_candidates = [o.text for o in all_outputs]
             ppls_tmp: list[float] = []
-            for o in final_output.outputs:
+            for o in all_outputs:
                 cum_lp = getattr(o, "cumulative_logprob", None)
                 tids = getattr(o, "token_ids", None) or []
                 if isinstance(cum_lp, (int, float)) and len(tids) >= 10:
@@ -1007,7 +1742,7 @@ class DaytonaInferenceEngine:
             if any(p > 0 for p in ppls_tmp):
                 cand_ppls = ppls_tmp
             prompt_tokens = len(getattr(final_output, "prompt_token_ids", None) or []) or budget_info["prompt_tokens_est"]
-            completion_tokens = sum(len(getattr(o, "token_ids", None) or []) for o in final_output.outputs)
+            completion_tokens = sum(len(getattr(o, "token_ids", None) or []) for o in all_outputs)
         else:
             adapter_name = f"adp_{self._get_lora_int_id(adapter_key or adapter_url or voice_id)}"
             raw_candidates, prompt_tokens, completion_tokens, cand_logit_scores = await asyncio.to_thread(
@@ -1025,20 +1760,222 @@ class DaytonaInferenceEngine:
         return raw_candidates, int(prompt_tokens), int(completion_tokens), cand_ppls, cand_logit_scores
 
     @staticmethod
-    def _needs_quality_retry(selected: dict[str, Any]) -> bool:
-        """Trigger 1 fast automatic retry batch when batch 1 has low anchor recall, NLI contradiction, hallucination, or clipping."""
+    def _adaptive_num_candidates(
+        requested_k: int,
+        *,
+        target_words: int,
+        prompt_tokens_est: int,
+        backend: str = "vllm",
+    ) -> int:
+        """Scale parallel candidate count K smoothly on long documents/contexts so decode latency
+        and token cost stay fast while keeping full K=6 on short/medium copy."""
+        k = max(1, min(int(requested_k), 12))
+        if backend != "vllm" and target_words >= 140:
+            k = min(k, 4)
+        if target_words > 900 or prompt_tokens_est > 8000:
+            return min(k, 2)
+        if target_words > 450 or prompt_tokens_est > 4000:
+            return min(k, 3)
+        if target_words > 220 or prompt_tokens_est > 2000:
+            return min(k, 4)
+        return k
+
+    @staticmethod
+    def _needs_quality_retry(
+        selected: dict[str, Any],
+        *,
+        long_doc: bool = False,
+        strict: bool = False,
+        return_candidates: int = 1,
+        temperature: float = 0.84,
+    ) -> bool:
+        """Trigger 1 fast automatic retry batch when batch 1 has low anchor recall, NLI contradiction, hallucination, clipping,
+        missing URLs/protected spans, invented quotes, rate/unit swaps, length explosion, max_words overflow, or anecdotes."""
         fa = selected.get("faithfulness") or {}
         guards = selected.get("guards") or {}
-        if float(fa.get("anchor_recall", 1.0)) < 0.75:
-            return True
+        issues = set(fa.get("issues") or [])
+        violations = set(guards.get("violations") or [])
+        recall = float(fa.get("anchor_recall", 1.0))
         nli_c = guards.get("nli_contradiction")
+        clipped = bool(guards.get("clipped_ending"))
+        if clipped:
+            return True
+        # Always retry on high-impact faithfulness & budget violations (even on long docs!)
+        if len(fa.get("missing_urls") or []) > 0:
+            return True
+        if len(fa.get("missing_protected_spans") or []) > 0:
+            return True
+        if "invented_quote" in issues:
+            return True
+        if "rate_unit_mismatch" in issues:
+            return True
+        if "length_explosion" in issues:
+            return True
+        if "over_max_words" in violations:
+            return True
+        if "anecdote_violation" in violations:
+            return True
+        if "dropped_bullet" in issues or "dropped_bullet" in violations:
+            return True
+        if "language_mismatch" in issues or "language_mismatch" in violations:
+            return True
+        if any(v.startswith("pov_flip:") for v in violations):
+            return True
+        if "person_mismatch" in violations:
+            return True
+        if strict:
+            if len(fa.get("unsupported_sentences") or []) > 0:
+                return True
+        if long_doc:
+            if recall < 0.62:
+                return True
+            if isinstance(nli_c, (int, float)) and float(nli_c) >= 0.65:
+                return True
+            hard_halluc = any(
+                len(fa.get(k) or []) > 0
+                for k in ("halluc_urls", "halluc_handles", "halluc_dollars", "halluc_percents")
+            )
+            if hard_halluc:
+                return True
+            return False
+        if recall < 0.75:
+            return True
         if isinstance(nli_c, (int, float)) and float(nli_c) >= 0.45:
             return True
         if len(fa.get("hallucinated_tokens") or []) > 0:
             return True
-        if bool(guards.get("clipped_ending")):
+        if "verbatim_echo" in violations:
+            # Skip wasteful Batch-2 retry when caller explicitly asked for multiple low-temp candidates
+            # and Batch 1 already yielded >=2 distinct faithful variations (via temp spread).
+            if return_candidates > 1 and float(temperature) <= 0.55:
+                uniq_texts = {
+                    re.sub(r"\s+", " ", str(s.get("text") or "").strip().lower())
+                    for s in (selected.get("all_scores") or [])
+                    if str(s.get("text") or "").strip()
+                }
+                if len(uniq_texts) >= 2:
+                    return False
             return True
         return False
+
+    @staticmethod
+    def _is_bad_runner_up(
+        item: dict[str, Any],
+        fa_sum: dict[str, Any] | None,
+        viols: list[str],
+        *,
+        strict: bool = False,
+    ) -> bool:
+        """Return True when a non-winning candidate has hard hallucination/contradiction/structural defects
+        and should NOT be padded into multi-candidate responses.
+        """
+        vset = set(viols or [])
+        hard_v = {
+            "nli_contradiction",
+            "prompt_echo",
+            "clipped_ending",
+            "duplicate_paragraph",
+            "broken_grammar",
+            "anecdote_violation",
+            "glossary_leak",
+            "invented_quote",
+            "rate_unit_mismatch",
+            "dropped_bullet",
+            "language_mismatch",
+        }
+        if vset & hard_v:
+            return True
+        if any(v.startswith(("halluc:", "missing_protected:", "forbidden_term:")) for v in vset):
+            return True
+        if item.get("nli_contradiction") is not None and float(item["nli_contradiction"]) >= 0.45:
+            return True
+        if isinstance(fa_sum, dict):
+            if (fa_sum.get("hallucinated_tokens") or []) or (fa_sum.get("invented_quotes") or []):
+                return True
+            if (fa_sum.get("missing_protected_spans") or []) or (fa_sum.get("dropped_bullets") or []):
+                return True
+            if "language_mismatch" in (fa_sum.get("issues") or []):
+                return True
+            if fa_sum.get("rate_unit_mismatches") or []:
+                return True
+            if strict:
+                if (fa_sum.get("unsupported_sentences") or []) or float(fa_sum.get("anchor_recall", 1.0)) < 0.999:
+                    return True
+        return False
+
+    @staticmethod
+    def _format_top_candidates(
+        selected: dict[str, Any],
+        limit: int,
+        *,
+        winner_text: str | None = None,
+        winner_faithfulness: dict[str, Any] | None = None,
+        winner_violations: list[str] | None = None,
+        prefix: str = "",
+        suffix: str = "",
+        strict: bool = False,
+        filter_bad_runner_ups: bool = True,
+        stats_out: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return up to `limit` (1..4) unique faithful candidates sorted by ascending guard_cost.
+
+        Always includes the winning candidate (#1), and prunes runner-ups (#2..#4) that have hard
+        hallucination/contradiction/structural violations instead of padding the list with bad rejects.
+        """
+        clamped = max(1, min(4, int(limit)))
+        all_scores = list(selected.get("all_scores") or [])
+        chosen_idx = selected.get("chosen_index")
+        all_scores.sort(
+            key=lambda item: (
+                0 if (chosen_idx is not None and item.get("index") == chosen_idx) else 1,
+                float(item.get("cost", 0.0)),
+                int(item.get("index", 0)),
+            )
+        )
+        seen_keys: set[str] = set()
+        out: list[dict[str, Any]] = []
+        filtered_count = 0
+        for item in all_scores:
+            is_winner = (chosen_idx is not None and item.get("index") == chosen_idx)
+            raw_txt = (winner_text if (is_winner and winner_text is not None) else str(item.get("text") or "")).strip()
+            if not raw_txt:
+                continue
+            full_txt = f"{prefix}{raw_txt}{suffix}" if (prefix or suffix) else raw_txt
+            norm_key = re.sub(r"\s+", " ", full_txt.lower())
+            if norm_key in seen_keys:
+                continue
+            seen_keys.add(norm_key)
+            if is_winner and winner_faithfulness is not None:
+                fa_sum = winner_faithfulness
+            else:
+                fa_raw = item.get("faithfulness")
+                fa_sum = _faithfulness_summary(fa_raw) if isinstance(fa_raw, dict) and "anchor_recall" in fa_raw else None
+            viols = (
+                list(winner_violations)
+                if (is_winner and winner_violations is not None)
+                else list(item.get("violations") or [])
+            )
+            if (not is_winner) and filter_bad_runner_ups and DaytonaInferenceEngine._is_bad_runner_up(
+                item, fa_sum, viols, strict=strict
+            ):
+                filtered_count += 1
+                continue
+            cand_row: dict[str, Any] = {
+                "text": full_txt,
+                "faithfulness": fa_sum,
+                "guard_cost": round(float(item.get("cost", 0.0)), 4),
+                "violations": viols,
+            }
+            if "nli_entailment" in item and item["nli_entailment"] is not None:
+                cand_row["nli_entailment"] = round(float(item["nli_entailment"]), 4)
+            if "nli_contradiction" in item and item["nli_contradiction"] is not None:
+                cand_row["nli_contradiction"] = round(float(item["nli_contradiction"]), 4)
+            out.append(cand_row)
+            if len(out) >= clamped:
+                break
+        if stats_out is not None:
+            stats_out["filtered_candidates_count"] = filtered_count
+        return out
 
     async def infer(
         self,
@@ -1055,9 +1992,18 @@ class DaytonaInferenceEngine:
         fmt: str = "auto",
         voice_context_type: str = "post",
         target_words: int | None = None,
+        max_words: int | None = None,
         max_chars: int | None = None,
         context: str | None = None,
         glossary: dict[str, str] | list[str] | str | None = None,
+        protected_spans: list[str] | None = None,
+        person: str = "auto",
+        no_anecdotes: bool | None = None,
+        strict: bool = False,
+        sentence_audit: bool = False,
+        avoid: list[str] | None = None,
+        banned_strings: list[str] | None = None,
+        return_candidates: int = 1,
         max_tokens: int = 512,
         temperature: float = DEFAULT_DECODE_CONFIG["temperature"],
         min_p: float = DEFAULT_DECODE_CONFIG["min_p"],
@@ -1075,8 +2021,8 @@ class DaytonaInferenceEngine:
         adapter_dir, adapter_load_ms = await self._prepare_adapter(voice_id, adapter_key, adapter_url)
         adapter_meta = read_adapter_meta(adapter_dir)
         detected_recipe = str(adapter_meta.get("recipe_version") or "").strip()
-        effective_recipe = detected_recipe or (HUMAN_FAITHFUL_V3_RECIPE if adapter_dir is None else "v1_legacy")
-        is_modern_faithful = effective_recipe in (HUMAN_FAITHFUL_V3_RECIPE, V2_TRANSLATOR_RECIPE)
+        effective_recipe = detected_recipe or (TRANSLATOR_RECIPE_VERSION if adapter_dir is None else "v1_legacy")
+        is_modern_faithful = effective_recipe in (*MODERN_FAITHFUL_RECIPES, V2_TRANSLATOR_RECIPE)
 
         # If caller left the generic default voice description, honor the adapter's trained voice_description
         resolved_voice = voice_description
@@ -1090,12 +2036,17 @@ class DaytonaInferenceEngine:
 
         fallback_fmt = str(voice_context_type or adapter_meta.get("context_type") or "post").strip() or "post"
         eff_source = (source_text or draft or "").strip() or None
+        eff_max_words = int(max_words) if (max_words is not None and int(max_words) > 0) else None
         struct = infer_input_structure(
             eff_source or (facts or ""),
             requested_format=fmt,
             fallback_format=fallback_fmt,
             target_words=target_words,
         )
+        eff_target_words = target_words
+        if eff_max_words is not None:
+            base_tw = int(target_words) if (target_words and int(target_words) > 0) else struct["target_words"]
+            eff_target_words = min(base_tw, eff_max_words)
         built_prompt, resolved_mode, audit_source, facts_ref, resolved_tw = _resolve_prompt_and_mode(
             is_v2_translator=(effective_recipe == V2_TRANSLATOR_RECIPE),
             recipe_version=effective_recipe,
@@ -1104,34 +2055,61 @@ class DaytonaInferenceEngine:
             facts=facts,
             prompt=prompt,
             voice_description=resolved_voice,
-            target_words=target_words,
+            target_words=eff_target_words,
             fmt=fmt,
             context=context,
             glossary=glossary,
             fallback_format=fallback_fmt,
+            person=person,
         )
+        if eff_max_words is not None:
+            resolved_tw = min(resolved_tw, eff_max_words)
+
+        eff_person_norm = (person or "auto").strip().lower()
+        person_prompt_hint = ""
+        if eff_person_norm == "none":
+            person_prompt_hint = "Write strictly in third person; never use I, me, my, we, our, or us."
+        elif eff_person_norm == "we":
+            person_prompt_hint = "Write in first-person plural (we/our); never use I, me, or my."
+        if person_prompt_hint and person_prompt_hint not in built_prompt:
+            built_prompt = built_prompt.replace(
+                "\nFacts:\n",
+                f"\nPOV: {person_prompt_hint}\nFacts:\n",
+                1,
+            )
+            if "\nPOV:" not in built_prompt and "\nSource draft:\n" in built_prompt:
+                built_prompt = built_prompt.replace(
+                    "\nSource draft:\n",
+                    f"\nPOV: {person_prompt_hint}\nSource draft:\n",
+                    1,
+                )
+
+        merged_forbidden = merge_forbidden_terms(forbidden_terms, avoid, banned_strings)
+        clamped_return_candidates = max(1, min(4, int(return_candidates)))
 
         eff_max_tokens = max_tokens
         stop_seqs: list[str] | None = None
-        if resolved_mode in ("human_faithful_v3", "translate", "translate_telegraphic") and audit_source:
+        if resolved_mode in (*MODERN_FAITHFUL_RECIPES, "translate", "translate_telegraphic") and audit_source:
             eff_max_tokens = compute_translation_max_tokens(
                 audit_source,
                 requested_max_tokens=max_tokens,
-                target_words=resolved_tw if resolved_mode == "human_faithful_v3" else target_words,
+                target_words=resolved_tw if (resolved_mode in MODERN_FAITHFUL_RECIPES or eff_max_words is not None) else target_words,
             )
             stop_seqs = list(TRANSLATION_STOP_SEQUENCES)
 
-        # Always guarantee >=120 tokens headroom (2.4x target_words + 24) so vLLM NEVER hard-clips mid-sentence!
-        eff_max_tokens = max(eff_max_tokens, 120, min(4096, int(resolved_tw * 2.4 + 24)))
+        # Guarantee safe headroom without letting long-doc candidates ramble for 3,600+ tokens and stall the batch
+        if resolved_tw <= 220:
+            headroom_floor = min(4096, int(resolved_tw * 2.4 + 24))
+        else:
+            headroom_floor = min(4096, int(resolved_tw * 1.65 + 190))
+        if eff_max_words is not None and protected_spans:
+            headroom_floor = min(4096, headroom_floor + 96)
+        eff_max_tokens = max(eff_max_tokens, 120, headroom_floor)
         if struct["is_short_copy"]:
             base_stops = list(stop_seqs or TRANSLATION_STOP_SEQUENCES)
             if "\n\n" not in base_stops:
                 base_stops.append("\n\n")
             stop_seqs = base_stops
-
-        eff_num_candidates = int(num_candidates)
-        if self.backend != "vllm" and resolved_tw >= 140:
-            eff_num_candidates = min(eff_num_candidates, 4)
 
         safe_prompt, budget_info = enforce_context_budget(
             built_prompt,
@@ -1140,7 +2118,18 @@ class DaytonaInferenceEngine:
             tokenizer=self.tokenizer,
             truncate_context=truncate_context,
         )
+        prompt_tokens_est = int(budget_info.get("prompt_tokens_est") or 0)
+        eff_num_candidates = self._adaptive_num_candidates(
+            int(num_candidates),
+            target_words=resolved_tw,
+            prompt_tokens_est=prompt_tokens_est,
+            backend=self.backend,
+        )
+        if clamped_return_candidates > 1:
+            eff_num_candidates = max(eff_num_candidates, clamped_return_candidates)
+        is_long_doc = resolved_tw >= 500 or prompt_tokens_est >= 4000
 
+        use_temp_spread = bool(clamped_return_candidates > 1 and 0.0 < float(temperature) <= 0.55)
         raw_candidates, prompt_tokens, completion_tokens, cand_ppls, cand_logit_scores = await self._run_raw_generation(
             safe_prompt=safe_prompt,
             budget_info=budget_info,
@@ -1154,13 +2143,19 @@ class DaytonaInferenceEngine:
             repetition_penalty=repetition_penalty,
             num_candidates=eff_num_candidates,
             stop_seqs=stop_seqs,
+            temp_spread=use_temp_spread,
         )
 
         retry_used = False
         if is_modern_faithful and (eff_source or (facts and facts.strip())):
             sel_tw = (
                 resolved_tw
-                if (resolved_mode not in ("translate", "human_faithful_v3") or target_words or struct["is_short_copy"])
+                if (
+                    resolved_mode not in ("translate", *MODERN_FAITHFUL_RECIPES)
+                    or target_words
+                    or eff_max_words is not None
+                    or struct["is_short_copy"]
+                )
                 else None
             )
             cand_nli_scores = await self._score_candidates_nli(
@@ -1172,28 +2167,68 @@ class DaytonaInferenceEngine:
                 raw_candidates,
                 source_text=audit_source,
                 target_words=sel_tw,
+                max_words=eff_max_words,
                 max_chars=max_chars,
                 logit_scores=cand_logit_scores,
                 cand_ppls=cand_ppls,
                 nli_scores=cand_nli_scores,
                 glossary=glossary,
+                protected_spans=protected_spans,
                 is_short_copy=struct["is_short_copy"],
                 single_paragraph=struct["is_short_copy"],
                 avoid_text=avoid_text,
-                forbidden_terms=forbidden_terms,
+                forbidden_terms=merged_forbidden,
                 fmt=struct["format"],
+                person=person,
+                no_anecdotes=no_anecdotes,
+                strict=strict,
             )
-            # Automatic 1-batch rescue if best candidate still failed anchor recall, NLI, hallucination, or clipping
-            if self._needs_quality_retry(selected):
+            # Automatic 1-batch rescue if best candidate still failed anchor recall, NLI, hallucination, clipping, or verbatim echo
+            if self._needs_quality_retry(
+                selected,
+                long_doc=is_long_doc,
+                strict=strict,
+                return_candidates=clamped_return_candidates,
+                temperature=float(temperature),
+            ):
                 retry_used = True
-                retry_notes = ensure_anchors_in_notes(audit_source, strip_prose_to_choppy_notes(audit_source))
-                retry_hint = (
-                    f"{struct['structure_hint']} Include every exact name, number, and fact below verbatim. "
-                    "Invent nothing."
-                ).strip()
+                sel_fa = selected.get("faithfulness") or {}
+                sel_guards = selected.get("guards") or {}
+                sel_viols = set(sel_guards.get("violations") or [])
+                sel_nli_c = sel_guards.get("nli_contradiction")
+                is_echo_only_retry = (
+                    ("verbatim_echo" in sel_viols)
+                    and float(sel_fa.get("anchor_recall", 1.0)) >= 0.85
+                    and len(sel_fa.get("hallucinated_tokens") or []) == 0
+                    and not bool(sel_guards.get("clipped_ending"))
+                    and not (isinstance(sel_nli_c, (int, float)) and float(sel_nli_c) >= 0.45)
+                    and ("dropped_bullet" not in sel_viols)
+                )
+                retry_notes = ensure_anchors_in_notes(
+                    audit_source,
+                    strip_prose_to_choppy_notes(audit_source, aggressive=is_echo_only_retry, person=person),
+                )
+                retry_voice = resolved_voice
+                cjk_hint = ""
+                if is_cjk_heavy(audit_source):
+                    if "same language" not in (retry_voice or "").lower():
+                        retry_voice = f"{(retry_voice or '').strip()} (write in the same language as Notes)".strip()
+                    cjk_hint = "Write strictly in the same language and script as the notes."
+                if is_echo_only_retry:
+                    retry_hint = (
+                        f"{struct['structure_hint']} {person_prompt_hint} {cjk_hint} Rewrite completely in fresh natural cadence using the target voice "
+                        "(never repeat the input phrasing verbatim). Keep every exact fact, name, and number."
+                    ).strip()
+                    retry_temp = min(1.05, max(float(temperature), 0.92))
+                else:
+                    retry_hint = (
+                        f"{struct['structure_hint']} {person_prompt_hint} {cjk_hint} Include every exact name, number, and fact below verbatim. "
+                        "Invent nothing."
+                    ).strip()
+                    retry_temp = min(float(temperature), 0.55)
                 retry_prompt = build_prompt(
                     facts=retry_notes,
-                    voice=resolved_voice,
+                    voice=retry_voice,
                     target_words=resolved_tw,
                     fmt=struct["format"],
                     context=context,
@@ -1207,7 +2242,12 @@ class DaytonaInferenceEngine:
                     tokenizer=self.tokenizer,
                     truncate_context=truncate_context,
                 )
-                retry_k = max(eff_num_candidates, 6) if self.backend == "vllm" else eff_num_candidates
+                if is_long_doc:
+                    retry_k = min(eff_num_candidates, 2)
+                elif resolved_tw > 220 or prompt_tokens_est > 2000:
+                    retry_k = min(eff_num_candidates, 4)
+                else:
+                    retry_k = max(eff_num_candidates, 4) if self.backend == "vllm" else eff_num_candidates
                 r_cands, r_pt, r_ct, r_ppls, r_logits = await self._run_raw_generation(
                     safe_prompt=safe_retry_prompt,
                     budget_info=retry_budget,
@@ -1216,7 +2256,7 @@ class DaytonaInferenceEngine:
                     adapter_key=adapter_key,
                     adapter_url=adapter_url,
                     eff_max_tokens=eff_max_tokens,
-                    temperature=min(float(temperature), 0.55),
+                    temperature=retry_temp,
                     min_p=min_p,
                     repetition_penalty=repetition_penalty,
                     num_candidates=retry_k,
@@ -1240,7 +2280,7 @@ class DaytonaInferenceEngine:
                     all_logits = (
                         list(cand_logit_scores) if cand_logit_scores else [{} for _ in raw_candidates]
                     ) + (list(r_logits) if r_logits else [{} for _ in r_cands])
-                all_nli: list[dict[str, float]] | None = None
+                all_nli: list[dict[str, Any]] | None = None
                 if cand_nli_scores or r_nli:
                     all_nli = (
                         list(cand_nli_scores)
@@ -1255,16 +2295,21 @@ class DaytonaInferenceEngine:
                     all_cands,
                     source_text=audit_source,
                     target_words=sel_tw,
+                    max_words=eff_max_words,
                     max_chars=max_chars,
                     logit_scores=all_logits,
                     cand_ppls=all_ppls,
                     nli_scores=all_nli,
                     glossary=glossary,
+                    protected_spans=protected_spans,
                     is_short_copy=struct["is_short_copy"],
                     single_paragraph=struct["is_short_copy"],
                     avoid_text=avoid_text,
-                    forbidden_terms=forbidden_terms,
+                    forbidden_terms=merged_forbidden,
                     fmt=struct["format"],
+                    person=person,
+                    no_anecdotes=no_anecdotes,
+                    strict=strict,
                 )
             faithfulness = selected["faithfulness"]
         else:
@@ -1277,19 +2322,93 @@ class DaytonaInferenceEngine:
             )
             faithfulness = (
                 _faithfulness_summary(
-                    audit_faithfulness_1to1(eff_source or audit_source, selected["text"], glossary=glossary)
+                    audit_faithfulness_1to1(
+                        eff_source or audit_source,
+                        selected["text"],
+                        glossary=glossary,
+                        protected_spans=protected_spans,
+                    )
                 )
                 if (eff_source or (facts and facts.strip()))
                 else None
             )
 
-        total_tokens = int(prompt_tokens) + int(completion_tokens)
+        final_text = selected["text"]
         guards_out = dict(selected["guards"])
+        guards_out["num_candidates"] = eff_num_candidates
+        guards_out["temp_spread_used"] = bool(use_temp_spread)
+        if is_likely_non_english(audit_source or ""):
+            guards_out["nli_model"] = "mdeberta" if self.mnli_ready else "none"
+        else:
+            guards_out["nli_model"] = "deberta" if self.nli_ready else "none"
         if retry_used:
             guards_out["quality_retry_used"] = True
 
-        return {
-            "text": selected["text"],
+        if strict and faithfulness is not None:
+            final_text, faithfulness, guards_out = apply_strict_postprocess(
+                text=final_text,
+                faithfulness=faithfulness,
+                guards=guards_out,
+                source_text=audit_source,
+                glossary=glossary,
+                protected_spans=protected_spans,
+                max_words=eff_max_words,
+                is_span_reroll=False,
+            )
+
+        # Unconditional explicit max_words enforcement (applies even when strict=False)
+        if eff_max_words is not None and effective_word_count(final_text) > eff_max_words:
+            final_text, faithfulness, guards_out = enforce_max_words_budget(
+                text=final_text,
+                faithfulness=faithfulness,
+                guards=guards_out,
+                source_text=audit_source,
+                max_words=eff_max_words,
+                glossary=glossary,
+                protected_spans=protected_spans,
+                is_span_reroll=False,
+            )
+            if strict and faithfulness is not None:
+                final_text, faithfulness, guards_out = apply_strict_postprocess(
+                    text=final_text,
+                    faithfulness=faithfulness,
+                    guards=guards_out,
+                    source_text=audit_source,
+                    glossary=glossary,
+                    protected_spans=protected_spans,
+                    max_words=eff_max_words,
+                    is_span_reroll=False,
+                )
+
+        # Winning-candidate bidirectional per-sentence NLI meaning-drift audit (~15-30ms warm)
+        if audit_source and final_text and faithfulness is not None:
+            bidir = await self._audit_winner_sentences_bidirectional(
+                source_text=audit_source,
+                draft_text=final_text,
+                glossary=glossary,
+                prefer_strong_nli=bool(sentence_audit or strict),
+            )
+            if bidir is not None:
+                guards_out["audit_nli_model"] = bidir["judge"]
+                drift_rows = bidir.get("drift_sentences") or []
+                if drift_rows:
+                    faithfulness["drift_sentences"] = drift_rows
+                    cur_issues = list(faithfulness.get("issues") or [])
+                    if (
+                        "meaning_drift" not in cur_issues
+                        and "nli_contradiction" not in cur_issues
+                        and "unsupported_claim" not in cur_issues
+                    ):
+                        cur_issues.append("meaning_drift")
+                        faithfulness["issues"] = cur_issues
+                    if strict and any(r.get("status") == "contradiction" for r in drift_rows):
+                        faithfulness["strict_passed"] = False
+                if sentence_audit or strict:
+                    faithfulness["sentence_audit"] = bidir.get("sentence_audit") or []
+
+        total_tokens = int(prompt_tokens) + int(completion_tokens)
+        resp: dict[str, Any] = {
+            "text": final_text,
             "usage": {
                 "prompt_tokens": int(prompt_tokens),
                 "completion_tokens": int(completion_tokens),
@@ -1308,6 +2427,21 @@ class DaytonaInferenceEngine:
             "guards": guards_out,
             "faithfulness": faithfulness,
         }
+        if clamped_return_candidates > 1:
+            cand_stats: dict[str, Any] = {}
+            resp["candidates"] = self._format_top_candidates(
+                selected,
+                clamped_return_candidates,
+                winner_text=final_text,
+                winner_faithfulness=faithfulness,
+                winner_violations=guards_out.get("violations"),
+                strict=strict,
+                filter_bad_runner_ups=True,
+                stats_out=cand_stats,
+            )
+            if cand_stats.get("filtered_candidates_count", 0) > 0:
+                resp["filtered_candidates_count"] = int(cand_stats["filtered_candidates_count"])
+        return resp
 
     async def revise(
         self,
@@ -1328,9 +2462,18 @@ class DaytonaInferenceEngine:
         fmt: str = "auto",
         voice_context_type: str = "post",
         target_words: int | None = None,
+        max_words: int | None = None,
         max_chars: int | None = None,
         context: str | None = None,
         glossary: dict[str, str] | list[str] | str | None = None,
+        protected_spans: list[str] | None = None,
+        person: str = "auto",
+        no_anecdotes: bool | None = None,
+        strict: bool = False,
+        sentence_audit: bool = False,
+        avoid: list[str] | None = None,
+        banned_strings: list[str] | None = None,
+        return_candidates: int = 1,
         max_tokens: int = 512,
         temperature: float = DEFAULT_DECODE_CONFIG["temperature"],
         min_p: float = DEFAULT_DECODE_CONFIG["min_p"],
@@ -1356,10 +2499,22 @@ class DaytonaInferenceEngine:
         if req_mode and req_mode not in ("auto", "atomic", "reroll_span", "reroll_full"):
             raise ValueError("Unsupported revise mode. Use 'atomic', 'reroll_span', or 'reroll_full'.")
 
+        warnings_out: list[str] = []
+        if feedback and feedback.strip():
+            warnings_out.append(
+                "'feedback' is deprecated and ignored by pre-RLHF voice models; "
+                "pass positive 'replacement_facts' and/or 'avoid' instead."
+            )
+
+        eff_max_words = int(max_words) if (max_words is not None and int(max_words) > 0) else None
+        clamped_return_candidates = max(1, min(4, int(return_candidates)))
         eff_facts = (replacement_facts or fix_facts or "").strip() or None
         has_reps = bool(replacements and len(replacements) > 0)
         has_span = bool((target_span and target_span.strip()) or paragraph_index is not None)
-        has_reroll_intent = bool(eff_facts or (feedback and feedback.strip()) or has_span or req_mode in ("reroll_span", "reroll_full"))
+        has_avoid = bool((avoid and len(avoid) > 0) or (banned_strings and len(banned_strings) > 0))
+        has_reroll_intent = bool(
+            eff_facts or (feedback and feedback.strip()) or has_span or has_avoid or req_mode in ("reroll_span", "reroll_full")
+        )
 
         applied_info: dict[str, Any] | None = None
         if has_reps:
@@ -1372,9 +2527,25 @@ class DaytonaInferenceEngine:
                 raise ValueError("mode='atomic' requires non-empty 'replacements'.")
             audit_ref = (source_text or draft).strip()
             faithfulness = _faithfulness_summary(
-                audit_faithfulness_1to1(audit_ref, working_draft, glossary=glossary)
+                audit_faithfulness_1to1(
+                    audit_ref,
+                    working_draft,
+                    glossary=glossary,
+                    protected_spans=protected_spans,
+                )
             )
-            return {
+            if strict:
+                working_draft, faithfulness, _ = apply_strict_postprocess(
+                    text=working_draft,
+                    faithfulness=faithfulness,
+                    guards={"violations": []},
+                    source_text=audit_ref,
+                    glossary=glossary,
+                    protected_spans=protected_spans,
+                    max_words=eff_max_words,
+                    is_span_reroll=True,
+                )
+            atomic_resp: dict[str, Any] = {
                 "text": working_draft,
                 "revise_mode": "atomic",
                 "applied_replacements": applied_info["applied"] if applied_info else [],
@@ -1390,6 +2561,9 @@ class DaytonaInferenceEngine:
                 "backend": self.backend,
                 "faithfulness": faithfulness,
             }
+            if warnings_out:
+                atomic_resp["warnings"] = warnings_out
+            return atomic_resp
 
         # Span-level voice-LoRA re-roll (preserves surrounding paragraphs verbatim)
         span_loc = (
@@ -1417,6 +2591,11 @@ class DaytonaInferenceEngine:
                 resolved_voice = adapter_meta["voice_description"].strip()
 
             fallback_fmt = str(voice_context_type or adapter_meta.get("context_type") or "prose").strip() or "prose"
+            span_tw_req = (
+                min(int(target_words), eff_max_words)
+                if (target_words and eff_max_words is not None)
+                else (eff_max_words if eff_max_words is not None else target_words)
+            )
             span_prompt, span_audit_src, span_tw, span_struct = build_revise_span_prompt(
                 original_span=span_loc["span"],
                 voice=resolved_voice,
@@ -1429,18 +2608,16 @@ class DaytonaInferenceEngine:
                 context=context,
                 fmt=fmt,
                 fallback_format=fallback_fmt,
-                target_words=target_words,
+                target_words=span_tw_req,
                 max_chars=max_chars,
             )
+            if eff_max_words is not None:
+                span_tw = min(span_tw, eff_max_words)
             eff_max_tokens = max(160, min(max_tokens, int(span_tw * 2.6 + 64)))
             is_single_para = "\n\n" not in span_loc["span"]
             is_mid_doc = bool(span_loc["prefix"].strip())
-            span_forbidden = list(span_struct.get("forbidden_terms") or [])
+            span_forbidden = merge_forbidden_terms(span_struct.get("forbidden_terms"), avoid, banned_strings)
             span_stops = list(TRANSLATION_STOP_SEQUENCES)
-            eff_num_candidates = int(num_candidates)
-            if self.backend != "vllm" and span_tw >= 140:
-                eff_num_candidates = min(eff_num_candidates, 4)
-
             safe_prompt, budget_info = enforce_context_budget(
                 span_prompt,
                 max_model_len=MAX_MODEL_LEN,
@@ -1448,6 +2625,16 @@ class DaytonaInferenceEngine:
                 tokenizer=self.tokenizer,
                 truncate_context=truncate_context,
             )
+            span_prompt_est = int(budget_info.get("prompt_tokens_est") or 0)
+            eff_num_candidates = self._adaptive_num_candidates(
+                int(num_candidates),
+                target_words=span_tw,
+                prompt_tokens_est=span_prompt_est,
+                backend=self.backend,
+            )
+            if clamped_return_candidates > 1:
+                eff_num_candidates = max(eff_num_candidates, clamped_return_candidates)
+            span_is_long = span_tw >= 500 or span_prompt_est >= 4000
             raw_candidates, prompt_tokens, completion_tokens, cand_ppls, cand_logit_scores = await self._run_raw_generation(
                 safe_prompt=safe_prompt,
                 budget_info=budget_info,
@@ -1471,11 +2658,13 @@ class DaytonaInferenceEngine:
                 raw_candidates,
                 source_text=span_audit_src,
                 target_words=span_tw,
+                max_words=eff_max_words,
                 max_chars=max_chars,
                 logit_scores=cand_logit_scores,
                 cand_ppls=cand_ppls,
                 nli_scores=span_nli_scores,
                 glossary=glossary,
+                protected_spans=protected_spans,
                 is_short_copy=False,
                 single_paragraph=is_single_para,
                 join_paragraphs=False,
@@ -1484,9 +2673,12 @@ class DaytonaInferenceEngine:
                 is_mid_document=is_mid_doc,
                 forbidden_terms=span_forbidden,
                 fmt=span_struct["format"],
+                person=person,
+                no_anecdotes=no_anecdotes,
+                strict=strict,
             )
             retry_used = False
-            if self._needs_quality_retry(selected):
+            if self._needs_quality_retry(selected, long_doc=span_is_long, strict=strict):
                 retry_used = True
                 retry_notes = ensure_anchors_in_notes(span_audit_src, strip_prose_to_choppy_notes(span_audit_src))
                 retry_hint = (
@@ -1510,7 +2702,9 @@ class DaytonaInferenceEngine:
                     tokenizer=self.tokenizer,
                     truncate_context=truncate_context,
                 )
-                retry_k = max(eff_num_candidates, 6) if self.backend == "vllm" else eff_num_candidates
+                retry_k = min(eff_num_candidates, 2) if span_is_long else (
+                    min(eff_num_candidates, 4) if span_tw > 220 else max(eff_num_candidates, 4)
+                )
                 r_cands, r_pt, r_ct, r_ppls, r_logits = await self._run_raw_generation(
                     safe_prompt=safe_retry_prompt,
                     budget_info=retry_budget,
@@ -1558,11 +2752,13 @@ class DaytonaInferenceEngine:
                     all_cands,
                     source_text=span_audit_src,
                     target_words=span_tw,
+                    max_words=eff_max_words,
                     max_chars=max_chars,
                     logit_scores=all_logits,
                     cand_ppls=all_ppls,
                     nli_scores=all_nli,
                     glossary=glossary,
+                    protected_spans=protected_spans,
                     is_short_copy=False,
                     single_paragraph=is_single_para,
                     join_paragraphs=False,
@@ -1571,24 +2767,73 @@ class DaytonaInferenceEngine:
                     is_mid_document=is_mid_doc,
                     forbidden_terms=span_forbidden,
                     fmt=span_struct["format"],
+                    person=person,
+                    no_anecdotes=no_anecdotes,
+                    strict=strict,
                 )
 
             revised_span = selected["text"].strip()
-            stitched = f"{span_loc['prefix']}{revised_span}{span_loc['suffix']}"
-            # Audit against replacement_facts / fix_facts (when provided) so span faithfulness reflects requested facts
-            full_faithfulness = (
-                selected["faithfulness"]
-                if eff_facts
-                else (
-                    _faithfulness_summary(audit_faithfulness_1to1(source_text, stitched, glossary=glossary))
-                    if (source_text and source_text.strip())
-                    else selected["faithfulness"]
-                )
-            )
+            selected_fa = selected["faithfulness"]
             guards_out = dict(selected["guards"])
             if retry_used:
                 guards_out["quality_retry_used"] = True
-            return {
+            if strict:
+                revised_span, selected_fa, guards_out = apply_strict_postprocess(
+                    text=revised_span,
+                    faithfulness=selected_fa,
+                    guards=guards_out,
+                    source_text=span_audit_src,
+                    glossary=glossary,
+                    protected_spans=protected_spans,
+                    max_words=eff_max_words,
+                    is_span_reroll=True,
+                )
+            if eff_max_words is not None and effective_word_count(revised_span) > eff_max_words:
+                revised_span, selected_fa, guards_out = enforce_max_words_budget(
+                    text=revised_span,
+                    faithfulness=selected_fa,
+                    guards=guards_out,
+                    source_text=span_audit_src,
+                    max_words=eff_max_words,
+                    glossary=glossary,
+                    protected_spans=protected_spans,
+                    is_span_reroll=True,
+                )
+                if strict and selected_fa is not None:
+                    revised_span, selected_fa, guards_out = apply_strict_postprocess(
+                        text=revised_span,
+                        faithfulness=selected_fa,
+                        guards=guards_out,
+                        source_text=span_audit_src,
+                        glossary=glossary,
+                        protected_spans=protected_spans,
+                        max_words=eff_max_words,
+                        is_span_reroll=True,
+                    )
+            stitched = f"{span_loc['prefix']}{revised_span}{span_loc['suffix']}"
+            # Audit against replacement_facts / fix_facts (when provided) so span faithfulness reflects requested facts
+            if eff_facts or not (source_text and source_text.strip()):
+                full_faithfulness = selected_fa
+            else:
+                full_faithfulness = _faithfulness_summary(
+                    audit_faithfulness_1to1(
+                        source_text,
+                        stitched,
+                        glossary=glossary,
+                        protected_spans=protected_spans,
+                    )
+                )
+                if strict:
+                    _, full_faithfulness, _ = apply_strict_postprocess(
+                        text=stitched,
+                        faithfulness=full_faithfulness,
+                        guards=guards_out,
+                        source_text=source_text,
+                        glossary=glossary,
+                        protected_spans=protected_spans,
+                        max_words=eff_max_words,
+                    )
+            span_resp: dict[str, Any] = {
                 "text": stitched,
                 "revise_mode": "reroll_span",
                 "locator": span_loc["locator"],
@@ -1612,10 +2857,23 @@ class DaytonaInferenceEngine:
                 "guards": guards_out,
                 "faithfulness": full_faithfulness,
             }
+            if clamped_return_candidates > 1:
+                span_resp["candidates"] = self._format_top_candidates(
+                    selected,
+                    clamped_return_candidates,
+                    winner_text=revised_span,
+                    winner_faithfulness=selected_fa,
+                    winner_violations=guards_out.get("violations"),
+                    prefix=span_loc["prefix"],
+                    suffix=span_loc["suffix"],
+                )
+            if warnings_out:
+                span_resp["warnings"] = warnings_out
+            return span_resp
 
         # Full voice-LoRA re-roll: NEVER concatenate raw `feedback` into `Context:` for the pre-RLHF base model!
         reroll_source = (eff_facts or source_text or working_draft).strip()
-        reroll_forbidden = extract_forbidden_terms_from_feedback(feedback)
+        reroll_forbidden = merge_forbidden_terms(extract_forbidden_terms_from_feedback(feedback), avoid, banned_strings)
         clean_ctx = (context or "").strip() or None
         res = await self.infer(
             voice_id=voice_id,
@@ -1626,9 +2884,17 @@ class DaytonaInferenceEngine:
             fmt=fmt,
             voice_context_type=voice_context_type,
             target_words=target_words,
+            max_words=eff_max_words,
             max_chars=max_chars,
             context=clean_ctx,
             glossary=glossary,
+            protected_spans=protected_spans,
+            person=person,
+            no_anecdotes=no_anecdotes,
+            strict=strict,
+            avoid=avoid,
+            banned_strings=banned_strings,
+            return_candidates=clamped_return_candidates,
             max_tokens=max_tokens,
             temperature=temperature,
             min_p=min_p,
@@ -1641,6 +2907,8 @@ class DaytonaInferenceEngine:
         res["revise_mode"] = "reroll_full"
         if applied_info:
             res["applied_replacements"] = applied_info["applied"]
+        if warnings_out:
+            res["warnings"] = warnings_out
         return res
 
 
@@ -1661,15 +2929,24 @@ try:
         mode: str = _PydanticField(default="auto", max_length=32)
         facts: str | None = None
         prompt: str | None = None
-        voice_description: str = _PydanticField(default=VOICE_PRE2022, max_length=600)
+        voice_description: str = _PydanticField(default=VOICE_PRE2022, max_length=2000)
         format: str = _PydanticField(default="auto", max_length=64)
         voice_context_type: str = _PydanticField(default="post", max_length=64)
         target_words: int | None = _PydanticField(default=None, ge=3, le=2000)
+        max_words: int | None = _PydanticField(default=None, ge=3, le=4000)
         max_chars: int | None = _PydanticField(default=None, ge=20, le=20000)
         context: str | None = None
         glossary: dict[str, str] | list[Any] | str | None = None
+        protected_spans: list[str] | None = None
+        person: str = _PydanticField(default="auto", max_length=16)
+        no_anecdotes: bool | None = None
+        strict: bool = False
+        sentence_audit: bool = False
+        avoid: list[str] | None = None
+        banned_strings: list[str] | None = None
+        return_candidates: int = _PydanticField(default=1, ge=1, le=4)
         max_tokens: int = _PydanticField(default=512, ge=16, le=8192)
-        temperature: float = _PydanticField(default=DEFAULT_DECODE_CONFIG["temperature"], ge=0.0, le=1.5)
+        temperature: float = _PydanticField(default=DEFAULT_DECODE_CONFIG["temperature"], ge=0.0, le=2.0)
         min_p: float = _PydanticField(default=DEFAULT_DECODE_CONFIG["min_p"], ge=0.0, le=1.0)
         repetition_penalty: float = _PydanticField(default=DEFAULT_DECODE_CONFIG["repetition_penalty"], ge=1.0, le=1.5)
         num_candidates: int = _PydanticField(default=DEFAULT_DECODE_CONFIG["num_candidates"], ge=1, le=12)
@@ -1688,15 +2965,24 @@ try:
         replacement_facts: str | None = None
         feedback: str | None = None
         fix_facts: str | None = None
-        voice_description: str = _PydanticField(default=VOICE_PRE2022, max_length=600)
+        voice_description: str = _PydanticField(default=VOICE_PRE2022, max_length=2000)
         format: str = _PydanticField(default="auto", max_length=64)
         voice_context_type: str = _PydanticField(default="post", max_length=64)
         target_words: int | None = _PydanticField(default=None, ge=3, le=2000)
+        max_words: int | None = _PydanticField(default=None, ge=3, le=4000)
         max_chars: int | None = _PydanticField(default=None, ge=20, le=20000)
         context: str | None = None
         glossary: dict[str, str] | list[Any] | str | None = None
+        protected_spans: list[str] | None = None
+        person: str = _PydanticField(default="auto", max_length=16)
+        no_anecdotes: bool | None = None
+        strict: bool = False
+        sentence_audit: bool = False
+        avoid: list[str] | None = None
+        banned_strings: list[str] | None = None
+        return_candidates: int = _PydanticField(default=1, ge=1, le=4)
         max_tokens: int = _PydanticField(default=512, ge=16, le=8192)
-        temperature: float = _PydanticField(default=DEFAULT_DECODE_CONFIG["temperature"], ge=0.0, le=1.5)
+        temperature: float = _PydanticField(default=DEFAULT_DECODE_CONFIG["temperature"], ge=0.0, le=2.0)
         min_p: float = _PydanticField(default=DEFAULT_DECODE_CONFIG["min_p"], ge=0.0, le=1.0)
         repetition_penalty: float = _PydanticField(default=DEFAULT_DECODE_CONFIG["repetition_penalty"], ge=1.0, le=1.5)
         num_candidates: int = _PydanticField(default=DEFAULT_DECODE_CONFIG["num_candidates"], ge=1, le=12)
@@ -1783,7 +3069,7 @@ def create_app(engine: DaytonaInferenceEngine | None = None) -> Any:
 
         try:
             preview_prompt, _, _, _, _ = _resolve_prompt_and_mode(
-                recipe_version=HUMAN_FAITHFUL_V3_RECIPE,
+                recipe_version=TRANSLATOR_RECIPE_VERSION,
                 mode=req.mode,
                 source_text=eff_source,
                 facts=eff_facts,
@@ -1816,34 +3102,73 @@ def create_app(engine: DaytonaInferenceEngine | None = None) -> Any:
                 },
             )
 
-        return await svc.infer(
-            voice_id=req.voice_id,
-            adapter_key=req.adapter_key,
-            adapter_url=req.adapter_url,
-            source_text=req.source_text,
-            draft=req.draft,
-            mode=req.mode,
-            facts=req.facts,
-            prompt=req.prompt,
-            voice_description=req.voice_description,
-            fmt=req.format,
-            voice_context_type=req.voice_context_type,
-            target_words=req.target_words,
-            max_chars=req.max_chars,
-            context=req.context,
-            glossary=req.glossary,
-            max_tokens=req.max_tokens,
-            temperature=req.temperature,
-            min_p=req.min_p,
-            repetition_penalty=req.repetition_penalty,
-            num_candidates=req.num_candidates,
-            truncate_context=req.truncate_context,
-        )
+        try:
+            return await svc.infer(
+                voice_id=req.voice_id,
+                adapter_key=req.adapter_key,
+                adapter_url=req.adapter_url,
+                source_text=req.source_text,
+                draft=req.draft,
+                mode=req.mode,
+                facts=req.facts,
+                prompt=req.prompt,
+                voice_description=req.voice_description,
+                fmt=req.format,
+                voice_context_type=req.voice_context_type,
+                target_words=req.target_words,
+                max_words=req.max_words,
+                max_chars=req.max_chars,
+                context=req.context,
+                glossary=req.glossary,
+                protected_spans=req.protected_spans,
+                person=req.person,
+                no_anecdotes=req.no_anecdotes,
+                strict=req.strict,
+                sentence_audit=req.sentence_audit,
+                avoid=req.avoid,
+                banned_strings=req.banned_strings,
+                return_candidates=req.return_candidates,
+                max_tokens=req.max_tokens,
+                temperature=req.temperature,
+                min_p=req.min_p,
+                repetition_penalty=req.repetition_penalty,
+                num_candidates=req.num_candidates,
+                truncate_context=req.truncate_context,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        except asyncio.TimeoutError:
+            svc.mark_engine_dead("vLLM generation exceeded 82s timeout")
+            return JSONResponse(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                headers={"Retry-After": "15"},
+                content={
+                    "warming": True,
+                    "engine_restarting": True,
+                    "retry_after_sec": 15,
+                    "detail": "Inference engine timed out and is restarting on a fresh GPU. Retry in ~15 seconds.",
+                },
+            )
+        except Exception as exc:
+            if svc._is_fatal_engine_error(exc):
+                svc.mark_engine_dead(f"{type(exc).__name__}: {exc}")
+                return JSONResponse(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    headers={"Retry-After": "15"},
+                    content={
+                        "warming": True,
+                        "engine_restarting": True,
+                        "retry_after_sec": 15,
+                        "detail": "Inference engine hit a GPU error and is restarting on a fresh GPU. Retry in ~15 seconds.",
+                    },
+                )
+            raise
 
     @app.post("/revise", dependencies=[Depends(require_internal_auth)])
     async def run_revise(req: ReviseRequest) -> Any:
         req_mode = (req.mode or "").strip().lower()
         has_facts = bool((req.replacement_facts and req.replacement_facts.strip()) or (req.fix_facts and req.fix_facts.strip()))
+        has_avoid = bool((req.avoid and len(req.avoid) > 0) or (req.banned_strings and len(req.banned_strings) > 0))
         if not (
             (req.replacements and len(req.replacements) > 0)
             or has_facts
@@ -1851,15 +3176,18 @@ def create_app(engine: DaytonaInferenceEngine | None = None) -> Any:
             or (req.target_span and req.target_span.strip())
             or req.paragraph_index is not None
             or req.glossary
+            or has_avoid
             or req_mode == "reroll_full"
         ):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Provide 'replacements', 'replacement_facts', 'fix_facts', 'target_span', 'paragraph_index', 'glossary', or mode='reroll_full'.",
+                detail="Provide 'replacements', 'replacement_facts', 'fix_facts', 'target_span', 'paragraph_index', 'glossary', 'avoid', or mode='reroll_full'.",
             )
         has_reps = bool(req.replacements and len(req.replacements) > 0)
         has_span = bool((req.target_span and req.target_span.strip()) or req.paragraph_index is not None)
-        has_reroll_intent = bool(has_facts or (req.feedback and req.feedback.strip()) or has_span or req_mode in ("reroll_span", "reroll_full"))
+        has_reroll_intent = bool(
+            has_facts or (req.feedback and req.feedback.strip()) or has_span or has_avoid or req_mode in ("reroll_span", "reroll_full")
+        )
         needs_gpu = not (req_mode == "atomic" or (has_reps and not has_reroll_intent))
         if needs_gpu and not svc.ready:
             svc.trigger_background_load()
@@ -1890,9 +3218,17 @@ def create_app(engine: DaytonaInferenceEngine | None = None) -> Any:
                 fmt=req.format,
                 voice_context_type=req.voice_context_type,
                 target_words=req.target_words,
+                max_words=req.max_words,
                 max_chars=req.max_chars,
                 context=req.context,
                 glossary=req.glossary,
+                protected_spans=req.protected_spans,
+                person=req.person,
+                no_anecdotes=req.no_anecdotes,
+                strict=req.strict,
+                avoid=req.avoid,
+                banned_strings=req.banned_strings,
+                return_candidates=req.return_candidates,
                 max_tokens=req.max_tokens,
                 temperature=req.temperature,
                 min_p=req.min_p,
@@ -1902,6 +3238,32 @@ def create_app(engine: DaytonaInferenceEngine | None = None) -> Any:
             )
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        except asyncio.TimeoutError:
+            svc.mark_engine_dead("vLLM revise exceeded 82s timeout")
+            return JSONResponse(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                headers={"Retry-After": "15"},
+                content={
+                    "warming": True,
+                    "engine_restarting": True,
+                    "retry_after_sec": 15,
+                    "detail": "Inference engine timed out and is restarting on a fresh GPU. Retry in ~15 seconds.",
+                },
+            )
+        except Exception as exc:
+            if svc._is_fatal_engine_error(exc):
+                svc.mark_engine_dead(f"{type(exc).__name__}: {exc}")
+                return JSONResponse(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    headers={"Retry-After": "15"},
+                    content={
+                        "warming": True,
+                        "engine_restarting": True,
+                        "retry_after_sec": 15,
+                        "detail": "Inference engine hit a GPU error and is restarting on a fresh GPU. Retry in ~15 seconds.",
+                    },
+                )
+            raise
 
     return app
 

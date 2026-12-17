@@ -25,15 +25,17 @@ if str(ENGINE_DIR) not in sys.path:
 import cleanroom  # noqa: E402
 
 SERVER_NAME = "prosode-local"
-SERVER_VERSION = "1.0.0"
+SERVER_VERSION = "2.0.0"
 PROTOCOL_VERSION = "2025-11-25"
 
 INSTRUCTIONS = (
-    "Self-hosted Prosode voice LoRA MCP server. "
-    "Write complete, 100%-accurate source_text with every fact, number, and URL yourself, "
-    "then pass it to draft_in_voice to translate into the user's trained voice LoRA. "
-    "Never rewrite Prosode output with a chat LLM; use revise_in_voice with atomic replacements "
-    "or positive replacement_facts instead."
+    "Self-hosted Prosode V2 voice LoRA MCP server (Two-Layer Architecture: pure-user pre-RLHF LoRA + distilled Voice Playbook). "
+    "Before drafting, call get_voice_playbook to inspect the voice's post anatomy and bullet-prep rules. "
+    "Pass choppy 5-12 word telegraphic fragments in notes (NEVER pre-written polished sentences, which cause verbatim echoing) "
+    "with an explicit subject (I, you, they, @handle, or exact name) on EVERY bullet so POV never flips, "
+    "define unfamiliar product/brand names or jargon in glossary, and pass return_candidates: 2+ (4 for non-English). "
+    "Inspect faithfulness.issues and dropped_bullets before showing the user. "
+    "Never rewrite Prosode output with a chat LLM; use revise_in_voice (atomic, delete_sentences, or reroll_span with positive replacement_facts)."
 )
 
 TOOLS = [
@@ -41,6 +43,18 @@ TOOLS = [
         "name": "list_local_voices",
         "description": "List trained local Prosode LoRA adapters found in PROSODE_ADAPTERS_DIR.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "get_voice_playbook",
+        "description": "Read the auto-distilled Prosode V2 Voice Playbook (post anatomy, bullet-prep rules, exemplars, Skill Markdown) from a local adapter's prosode_meta.json.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["voice"],
+            "properties": {
+                "voice": {"type": "string", "description": "Adapter folder name inside PROSODE_ADAPTERS_DIR or absolute path."},
+            },
+            "additionalProperties": False,
+        },
     },
     {
         "name": "preview_cleanroom",
@@ -56,32 +70,36 @@ TOOLS = [
     },
     {
         "name": "draft_in_voice",
-        "description": "Translate complete, factual source_text 1-to-1 into a local Prosode voice LoRA.",
+        "description": "Render choppy 5-12 word telegraphic notes (preferred) or translate complete factual source_text 1-to-1 into a local Prosode V2 voice LoRA.",
         "inputSchema": {
             "type": "object",
-            "required": ["voice", "source_text"],
+            "required": ["voice"],
             "properties": {
                 "voice": {"type": "string", "description": "Adapter folder name inside PROSODE_ADAPTERS_DIR or absolute path."},
-                "source_text": {"type": "string", "description": "Complete factual draft containing every number, URL, and name."},
+                "notes": {"type": "string", "description": "Choppy 5-12 word telegraphic fact bullets with explicit subjects on every bullet (preferred)."},
+                "source_text": {"type": "string", "description": "Complete factual draft for 1-to-1 voice translation."},
                 "format": {"type": "string", "default": "auto"},
                 "context": {"type": "string"},
                 "glossary": {"type": "object", "additionalProperties": {"type": "string"}},
+                "person": {"type": "string", "enum": ["first", "second", "third"]},
                 "target_words": {"type": "integer", "minimum": 3, "maximum": 2000},
+                "max_words": {"type": "integer", "minimum": 3, "maximum": 2000},
                 "max_chars": {"type": "integer", "minimum": 20, "maximum": 20000},
+                "return_candidates": {"type": "integer", "minimum": 1, "maximum": 4, "default": 2},
             },
             "additionalProperties": False,
         },
     },
     {
         "name": "revise_in_voice",
-        "description": "Fix a draft with atomic replacements or targeted span re-rolling (pass positive replacement_facts only).",
+        "description": "Fix a draft with atomic replacements, sentence deletions, or targeted span re-rolling (pass positive replacement_facts only).",
         "inputSchema": {
             "type": "object",
             "required": ["voice", "draft"],
             "properties": {
                 "voice": {"type": "string"},
                 "draft": {"type": "string"},
-                "mode": {"type": "string", "enum": ["atomic", "reroll_span", "reroll_full"]},
+                "mode": {"type": "string", "enum": ["atomic", "delete_sentences", "reroll_span", "reroll_full"]},
                 "replacements": {
                     "type": "array",
                     "items": {
@@ -94,6 +112,9 @@ TOOLS = [
                         },
                     },
                 },
+                "deletions": {"type": "array", "items": {"type": "string"}},
+                "delete_sentences": {"type": "array", "items": {"type": "string"}},
+                "delete_sentence_indices": {"type": "array", "items": {"type": "integer"}},
                 "target_span": {"type": "string"},
                 "paragraph_index": {"type": "integer"},
                 "replacement_facts": {"type": "string"},
@@ -149,10 +170,24 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                         "voice": child.name,
                         "path": str(child),
                         "base_model": meta.get("base_model"),
+                        "recipe_version": meta.get("recipe_version"),
                         "clean_samples": meta.get("clean_samples"),
+                        "has_playbook": bool(meta.get("playbook") or meta.get("playbook_markdown")),
                         "voice_description": meta.get("voice_description"),
                     })
         return {"adapters_dir": str(root), "voices": voices}
+
+    if name == "get_voice_playbook":
+        voice_id, adapter_path = _resolve_adapter(args["voice"])
+        meta_file = Path(adapter_path) / "prosode_meta.json"
+        meta = json.loads(meta_file.read_text(encoding="utf-8")) if meta_file.is_file() else {}
+        return {
+            "voice": voice_id,
+            "recipe_version": meta.get("recipe_version"),
+            "playbook_source": meta.get("playbook_source"),
+            "playbook": meta.get("playbook"),
+            "playbook_markdown": meta.get("playbook_markdown"),
+        }
 
     if name == "preview_cleanroom":
         report = cleanroom.clean_corpus(args.get("samples") or [])
@@ -166,13 +201,18 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
 
     if name == "draft_in_voice":
         voice_id, adapter_path = _resolve_adapter(args["voice"])
+        if not (args.get("notes") or args.get("source_text")):
+            raise ValueError("Provide either 'notes' (choppy telegraphic bullets) or 'source_text'.")
         payload: dict[str, Any] = {
             "voice_id": voice_id,
             "adapter_key": adapter_path,
-            "source_text": args["source_text"],
             "format": args.get("format", "auto"),
         }
-        for opt in ("context", "glossary", "target_words", "max_chars"):
+        if args.get("notes"):
+            payload["facts"] = args["notes"]
+        if args.get("source_text"):
+            payload["source_text"] = args["source_text"]
+        for opt in ("context", "glossary", "person", "target_words", "max_words", "max_chars", "return_candidates"):
             if opt in args and args[opt] is not None:
                 payload[opt] = args[opt]
         return _post_engine("/infer", payload)
@@ -184,7 +224,17 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             "adapter_key": adapter_path,
             "draft": args["draft"],
         }
-        for opt in ("mode", "replacements", "target_span", "paragraph_index", "replacement_facts", "glossary"):
+        for opt in (
+            "mode",
+            "replacements",
+            "deletions",
+            "delete_sentences",
+            "delete_sentence_indices",
+            "target_span",
+            "paragraph_index",
+            "replacement_facts",
+            "glossary",
+        ):
             if opt in args and args[opt] is not None:
                 payload[opt] = args[opt]
         return _post_engine("/revise", payload)

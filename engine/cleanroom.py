@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import random
 import re
 from typing import Any
 
@@ -43,7 +44,9 @@ ALLOWED_PURE_BASE_MODELS: tuple[str, ...] = (
 MAX_MODEL_LEN = 32768
 V2_TRANSLATOR_RECIPE = "translator_1to1_d_plus_v1"
 HUMAN_FAITHFUL_V3_RECIPE = "human_faithful_v3"
-TRANSLATOR_RECIPE_VERSION = HUMAN_FAITHFUL_V3_RECIPE
+PROSODE_V2_RECIPE = "prosode_v2_pure_user"
+TRANSLATOR_RECIPE_VERSION = PROSODE_V2_RECIPE
+MODERN_FAITHFUL_RECIPES: tuple[str, ...] = (PROSODE_V2_RECIPE, HUMAN_FAITHFUL_V3_RECIPE)
 
 DEFAULT_DECODE_CONFIG: dict[str, Any] = {
     "temperature": 0.84,
@@ -60,13 +63,15 @@ VOICE_PRE2022 = (
 )
 
 SYS_CHOPPY_LOSSLESS_NOTES = (
-    "Extract 4 to 9 VERY SHORT, choppy, ungrammatical shorthand fact bullets (4 to 9 words per line) "
-    "covering EVERY concrete fact, number, dollar figure, percentage, URL, @handle, name, and claim.\n"
+    "Extract choppy, ungrammatical shorthand fact bullets covering EVERY concrete event, action, object, "
+    "sensory detail, number, dollar figure, percentage, URL, @handle, name, and claim in the text.\n"
     "CRITICAL RULES:\n"
     "- Start every line with '- '.\n"
-    "- Use blunt, stripped-down shorthand fragments — NEVER polished sentences, NEVER transitions.\n"
-    "- Strip out ALL fancy adjectives, corporate idioms, and AI cliches (rewrite them in plain raw words).\n"
+    "- Scale bullet count to passage length (3-6 bullets for short posts; 8-18 bullets for 120-260 word essays or scenes — NEVER omit later sentences or details).\n"
+    "- Keep each bullet a blunt, stripped-down shorthand fragment (5 to 14 words) — NEVER polished sentences, NEVER transitions.\n"
+    "- Strip out fancy adjectives, corporate idioms, and AI cliches (rewrite them in plain raw words), while keeping every factual action, subject/object, and concrete detail intact.\n"
     "- Preserve EVERY exact number, dollar amount, percentage, timeframe, URL, @handle, and product/person name.\n"
+    "- Write every bullet in the SAME language as the input text (never translate).\n"
     "- Zero em-dashes, zero curly quotes, zero preamble or commentary."
 )
 
@@ -273,19 +278,42 @@ def detox_dashes_and_quotes(text: str) -> str:
     return t.strip()
 
 
+def _is_leading_pull_quote(text: str) -> bool:
+    """Return True if text begins with a blockquote/pull-quote (ignoring short leading quoted titles like '"Porch Screen" pairs...')."""
+    s = (text or "").strip()
+    if not s or s[0] not in ('"', "\u201c", "'", "\u2018", ">"):
+        return False
+    if s[0] == ">":
+        return True
+    m = re.match(r'^(?:"([^"\n]*)"|\u201c([^\u201d\n]*)\u201d|\'([^\'\n]*)\'|\u2018([^\u2019\n]*)\u2019)([\s\S]*)$', s)
+    if not m:
+        return True
+    inner = (m.group(1) or m.group(2) or m.group(3) or m.group(4) or "").strip()
+    rest = (m.group(5) or "").strip()
+    if len(rest) >= 20 and len(inner) <= 65 and (len(inner) / max(len(s), 1)) < 0.35:
+        return False
+    return True
+
+
 def is_quote_block(text: str) -> bool:
-    """Detect customer/executive testimonial or pull-quote blocks."""
+    """Detect customer/executive testimonial or pull-quote blocks (using properly paired quotes)."""
     t = text.strip()
     if not t:
         return True
-    if t[0] in ('"', "\u201c", "'", "\u2018", ">"):
+    if _is_leading_pull_quote(t):
         return True
     paras = [p.strip() for p in t.split("\n\n") if p.strip()]
-    quoted_paras = sum(1 for p in paras if p and p[0] in ('"', "\u201c", ">"))
+    quoted_paras = sum(1 for p in paras if p and _is_leading_pull_quote(p))
     if paras and (quoted_paras / len(paras)) >= 0.45:
         return True
-    quoted_chars = sum(len(m.group(0)) for m in re.finditer(r'[\u201c"][^\u201d"]{25,}[\u201d"]', t))
-    if quoted_chars / max(len(t), 1) > 0.35:
+    # Match properly paired quotes sequentially so short quoted song/book titles (<25 chars)
+    # never bridge across unquoted author prose between two separate quotes.
+    quoted_chars = 0
+    for m in re.finditer(r'"([^"\n]*)"|\u201c([^\u201d\n]*)\u201d', t):
+        inner = m.group(1) if m.group(1) is not None else (m.group(2) or "")
+        if len(inner) >= 25:
+            quoted_chars += len(m.group(0))
+    if quoted_chars / max(len(t), 1) > 0.55:
         return True
     return False
 
@@ -408,7 +436,7 @@ def clean_sample(
             return False, "ai_paste", ""
         if _BARE_LINK_PROMO_RE.match(p):
             continue
-        if len(p) >= 2 and p[0] in ('"', "\u201c") and p[-1] in ('"', "\u201d") and len(p.split()) >= 12:
+        if len(p) >= 2 and p[0] in ('"', "\u201c") and p[-1] in ('"', "\u201d") and effective_word_count(p) >= 12:
             continue
         # Drop lines that contain ONLY URLs/punctuation, but preserve inline factual URLs in real sentences!
         non_url_prose = re.sub(r"https?://\S+", "", p).strip()
@@ -444,20 +472,27 @@ def clean_sample(
     if is_quote_block(text):
         return False, "quote_block", ""
 
-    words = text.split()
-    if len(words) < min_words:
+    ws_words = text.split()
+    wc = effective_word_count(text)
+    if wc < min_words:
         return False, "too_short", ""
-    if is_quote and len(words) < 28:
+    if is_quote and wc < 28:
         return False, "short_quote_reaction", ""
-    if has_media and len(words) < 22:
+    if has_media and wc < 22:
         return False, "short_media_caption", ""
-    if sum(1 for w in words if w.startswith(("#", "@"))) / len(words) > 0.25:
+    if sum(1 for w in ws_words if w.startswith(("#", "@"))) / max(wc, 1) > 0.25:
         return False, "tag_spam", ""
     alpha_text = re.sub(r"https?://\S+", " ", text).strip() or text
-    if sum(c.isalpha() for c in alpha_text) / max(len(alpha_text), 1) < 0.60:
+    min_alpha = 0.50 if is_cjk_heavy(alpha_text) else 0.60
+    if sum(c.isalpha() for c in alpha_text) / max(len(alpha_text), 1) < min_alpha:
         return False, "low_alpha_ratio", ""
-    if len(words) > max_words:
+    if wc > max_words:
         return False, "too_long", ""
+
+    # Anti-slop & dirty-corpus training hygiene (prevents AI-assisted posts & listicle junk poisoning LoRAs)
+    dirty_why = detect_dirty_training_sample(text)
+    if dirty_why:
+        return False, dirty_why, ""
 
     return True, "ok", text
 
@@ -477,7 +512,7 @@ def _segment_long_text(text: str, *, min_w: int = 110, target_w: int = 185, max_
         wc = 0
 
     for p in paras:
-        pw = len(p.split())
+        pw = effective_word_count(p)
         if wc > 0 and (wc + pw > max_w) and wc >= min_w:
             flush()
         buf.append(p)
@@ -511,15 +546,48 @@ def clean_corpus(
             has_m = bool(item.get("has_media", False))
             fmt = str(item.get("format") or "post")
             sample_id = str(item.get("id") or f"sample_{idx:04d}")
+            is_voice_edit = item.get("source") == "voice_edit" or sample_id.startswith("edt_")
         else:
             raw_txt = str(item or "")
             is_q = False
             has_m = False
             fmt = "post"
             sample_id = f"sample_{idx:04d}"
+            is_voice_edit = False
+
+        # User-approved cloud edits (`voice_edits`) bypass quote_block/CTA/dedup filters so
+        # hand-edited samples (e.g. music reviews with quoted song titles/lyrics) and 2x upsampling
+        # are preserved faithfully in Gen N+1 training.
+        if is_voice_edit:
+            edit_txt = detox_dashes_and_quotes(raw_txt).strip()
+            edit_wc = effective_word_count(edit_txt)
+            if edit_wc < 3:
+                reasons["too_short"] = reasons.get("too_short", 0) + 1
+                continue
+            reasons["ok_voice_edit"] = reasons.get("ok_voice_edit", 0) + 1
+            edit_rec: dict[str, Any] = {
+                "id": sample_id,
+                "format": fmt,
+                "words": edit_wc,
+                "chars": len(edit_txt),
+                "text": edit_txt,
+                "source": "voice_edit",
+            }
+            if isinstance(item, dict):
+                edit_note = str(item.get("edit_note") or "").strip()
+                if edit_note:
+                    edit_rec["edit_note"] = edit_note
+                verdict = str(item.get("verdict") or "").strip()
+                if verdict:
+                    edit_rec["verdict"] = verdict
+                ctx_type = str(item.get("context_type") or "").strip()
+                if ctx_type:
+                    edit_rec["context_type"] = ctx_type
+            cleaned.append(edit_rec)
+            continue
 
         # Segment very long articles into paragraph blocks before sample-level validation
-        word_est = len(raw_txt.split())
+        word_est = effective_word_count(raw_txt)
         if word_est > segment_long_above:
             stripped = strip_markdown_and_html_quotes(raw_txt)
             # Pre-clean paragraphs individually before grouping so CTAs/AI pastes don't taint good paragraphs
@@ -555,13 +623,24 @@ def clean_corpus(
                 reasons["duplicate"] = reasons.get("duplicate", 0) + 1
                 continue
             seen.add(dedup_key)
-            cleaned.append({
+            rec: dict[str, Any] = {
                 "id": f"{sample_id}_{c_idx}" if len(chunks) > 1 else sample_id,
                 "format": fmt,
-                "words": len(txt.split()),
+                "words": effective_word_count(txt),
                 "chars": len(txt),
                 "text": txt,
-            })
+            }
+            if isinstance(item, dict):
+                src_tag = str(item.get("source") or "").strip()
+                if src_tag:
+                    rec["source"] = src_tag
+                edit_note = str(item.get("edit_note") or "").strip()
+                if edit_note:
+                    rec["edit_note"] = edit_note
+                ctx_type = str(item.get("context_type") or "").strip()
+                if ctx_type:
+                    rec["context_type"] = ctx_type
+            cleaned.append(rec)
 
     return {
         "raw_count": raw_count,
@@ -644,6 +723,33 @@ def normalize_telegraphic_facts(raw_notes: str, fallback_text: str = "", max_bul
         return "\n".join(blines)
     fb = detox_dashes_and_quotes((fallback_text or "")[:180]).strip()
     return f"- {fb}" if fb else "- concise factual update"
+
+
+def shuffle_note_bullets(notes_text: str, rng: random.Random) -> str:
+    """Deterministically shuffle `- ` bullet lines when >= 3 bullets exist, preserving exact text & all anchors.
+
+    Used for Prosode V2's 30% shuffled bullet-order training view so the LoRA learns natural
+    author transitions & sequencing rather than rigid line-by-line bullet translation.
+    """
+    lines = [ln for ln in (notes_text or "").splitlines() if ln.strip()]
+    bullet_indices = [idx for idx, ln in enumerate(lines) if ln.lstrip().startswith("- ")]
+    if len(bullet_indices) < 3:
+        return notes_text
+
+    orig_bullets = [lines[idx] for idx in bullet_indices]
+    shuffled = list(orig_bullets)
+    has_distinct = len(set(orig_bullets)) >= 2
+    for _ in range(6):
+        rng.shuffle(shuffled)
+        if not has_distinct or shuffled != orig_bullets:
+            break
+    if has_distinct and shuffled == orig_bullets:
+        shuffled = shuffled[1:] + shuffled[:1]
+
+    out_lines = list(lines)
+    for pos, new_bullet in zip(bullet_indices, shuffled):
+        out_lines[pos] = new_bullet
+    return "\n".join(out_lines)
 
 
 _SLOP_CLAUSE_SUBS: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -761,9 +867,138 @@ _SLOP_VERB_SUBS: tuple[tuple[re.Pattern[str], str], ...] = (
 )
 
 
+_NON_LATIN_SCRIPT_RE = re.compile(
+    r"[\u0400-\u04FF\u0590-\u05FF\u0600-\u06FF\u0900-\u097F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF\u0370-\u03FF]"
+)
+_ACCENTED_LATIN_WORD_RE = re.compile(
+    r"[^\W\d_]*[àâäçéèêëîïôöùûüÿœæáíóúñüßąćęłńóśźżÀÂÄÇÉÈÊËÎÏÔÖÙÛÜŸŒÆÁÍÓÚÑÜßĄĆĘŁŃÓŚŹŻ][^\W\d_]*"
+)
+_NON_EN_FUNC_WORDS = frozenset({
+    # French
+    "les", "des", "une", "dans", "pour", "avec", "mais", "cette", "sont", "nous", "vous",
+    "est", "que", "qui", "pas", "sur", "aux", "chez", "tout", "comme", "très", "être",
+    "avoir", "faire", "peut", "aussi", "donc", "entre", "sans", "leur", "leurs", "votre",
+    "notre", "elle", "elles", "ils", "parce", "quand", "ainsi", "dont", "vers", "depuis",
+    # Spanish
+    "los", "las", "para", "una", "por", "como", "pero", "está", "están", "donde", "entre",
+    "sobre", "también", "cuando", "porque", "todo", "todos", "esta", "este", "esto", "muy",
+    # German
+    "der", "die", "das", "und", "nicht", "mit", "ist", "ein", "eine", "einen", "einer",
+    "sind", "auch", "auf", "für", "werden", "wird", "kann", "oder", "aber", "nach", "über",
+    # Italian / Portuguese
+    "che", "della", "delle", "degli", "sono", "per", "con", "anche", "questo", "questa",
+    "não", "com", "uma", "mais", "pelo", "pela", "como", "para", "isso", "muito",
+})
+_EN_FUNC_WORDS = frozenset({
+    "the", "and", "that", "with", "for", "this", "from", "have", "are", "was", "were",
+    "not", "but", "they", "their", "your", "our", "will", "would", "can", "into", "about",
+    "which", "when", "where", "there", "here", "what", "been", "being", "should", "could",
+})
+
+
+def is_likely_non_english(text: str) -> bool:
+    """Fast deterministic detector for non-English prose (French, Spanish, German, Italian, Portuguese, CJK, etc.).
+
+    Used to bypass English-only NLI models and English-only heuristic rules (a->an, English pronouns,
+    English dangling end-words) without adding any cold-start latency or external dependency.
+    """
+    t = (text or "").strip()
+    if not t:
+        return False
+    if len(_NON_LATIN_SCRIPT_RE.findall(t)) >= 3:
+        return True
+    words = [w.lower() for w in re.findall(r"[^\W\d_]+", t)]
+    if not words:
+        return False
+    accented_words = _ACCENTED_LATIN_WORD_RE.findall(t)
+    non_en_hits = sum(1 for w in words if w in _NON_EN_FUNC_WORDS)
+    en_hits = sum(1 for w in words if w in _EN_FUNC_WORDS)
+    distinct_non_en = len({w for w in words if w in _NON_EN_FUNC_WORDS})
+    if len(accented_words) >= 2 and (non_en_hits >= 1 or len(accented_words) >= 3):
+        return True
+    if len(accented_words) >= 1 and non_en_hits >= 2 and non_en_hits >= en_hits:
+        return True
+    if distinct_non_en >= 3 and non_en_hits > en_hits:
+        return True
+    if distinct_non_en >= 2 and non_en_hits >= 2 and en_hits == 0:
+        return True
+    return False
+
+
+_CJK_CHAR_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]")
+_CJK_CONTENT_RUN_RE = re.compile(r"[\u4e00-\u9fff\u30a0-\u30ff\uac00-\ud7af]{2,}")
+
+_GERMAN_FUNC_WORDS = frozenset({
+    "der", "die", "das", "und", "nicht", "ein", "eine", "einem", "einen", "einer",
+    "mit", "für", "auf", "aus", "bei", "nach", "über", "unter", "durch", "wird",
+    "werden", "sind", "aber", "oder", "auch", "noch", "schon", "sich", "von",
+    "zum", "zur", "dem", "den", "des", "ich", "wir", "ihr", "sie", "ist", "war",
+    "hat", "haben", "kann", "muss", "wenn", "weil", "dass", "seine", "seiner",
+    "ihre", "ihren", "diese", "dieser", "dieses", "keine", "keinen",
+})
+
+
+def is_cjk_heavy(text: str) -> bool:
+    """Return True when text contains substantial CJK characters (Japanese, Chinese, Korean)."""
+    t = (text or "").strip()
+    if not t:
+        return False
+    cjk_n = len(_CJK_CHAR_RE.findall(t))
+    if cjk_n < 6:
+        return False
+    non_ws = len(re.sub(r"\s+", "", t))
+    return non_ws > 0 and (cjk_n / non_ws) >= 0.25
+
+
+def effective_word_count(text: str) -> int:
+    """Whitespace word count for space-delimited scripts; ~2 CJK chars = 1 word-equivalent for CJK."""
+    t = (text or "").strip()
+    if not t:
+        return 0
+    if not is_cjk_heavy(t):
+        return len(t.split())
+    cjk_n = len(_CJK_CHAR_RE.findall(t))
+    non_cjk = _CJK_CHAR_RE.sub(" ", t)
+    non_cjk_words = len([w for w in non_cjk.split() if re.search(r"[^\W_]", w)])
+    return max(1, non_cjk_words + max(1, int(round(cjk_n / 2.0))))
+
+
+def is_likely_german(text: str) -> bool:
+    """Detect German prose where all nouns are capitalized (to prevent false proper-noun hallucination flags)."""
+    t = (text or "").strip()
+    if not t or is_cjk_heavy(t):
+        return False
+    words = [w.lower() for w in re.findall(r"[^\W\d_]+", t)]
+    if not words:
+        return False
+    de_hits = sum(1 for w in words if w in _GERMAN_FUNC_WORDS)
+    distinct_de = len({w for w in words if w in _GERMAN_FUNC_WORDS})
+    en_hits = sum(1 for w in words if w in _EN_FUNC_WORDS)
+    has_eszett = "ß" in t
+    has_umlaut = bool(re.search(r"[äöüÄÖÜ]", t))
+    if has_eszett and de_hits >= 1:
+        return True
+    if has_umlaut and distinct_de >= 2 and de_hits >= en_hits:
+        return True
+    if distinct_de >= 3 and de_hits > en_hits:
+        return True
+    return False
+
+
+_ENGLISH_A_AN_EXCLUDE_RE = re.compile(
+    r"^(?:u(?:se|ser|sers|sed|sing|sual|nit|nits|niq|nif|niv|rl|rls|i\b|k\b|s\b|n\b)|eu|one\b|once\b)",
+    re.IGNORECASE,
+)
+
+
 def _strip_ai_filler_preserving_grammar(text: str) -> str:
-    """Replace AI slop clauses/verbs grammatically, strip pure fluff modifiers, and fix a/an articles."""
+    """Replace AI slop clauses/verbs grammatically, strip pure fluff modifiers, and fix English a/an articles."""
     s = text
+    if is_likely_non_english(s):
+        s = re.sub(r"\s+([,.;:!?])", r"\1", s)
+        s = re.sub(r",\s*,+", ",", s)
+        s = re.sub(r"\s+", " ", s)
+        return s.strip(" ,;:-")
     for pat, rep in _SLOP_CLAUSE_SUBS:
         s = pat.sub(rep, s)
     for pat, rep in _SLOP_VERB_SUBS:
@@ -773,7 +1008,14 @@ def _strip_ai_filler_preserving_grammar(text: str) -> str:
     s = re.sub(r",\s*,+", ",", s)
     s = re.sub(r"\s+", " ", s)
     # Fix 'a infrastructure' -> 'an infrastructure' after stripping leading consonant adjectives
-    s = re.sub(r"\b([Aa])\s+([aeiouAEIOU][a-zA-Z]+)", lambda m: f"{m.group(1)}n {m.group(2)}", s)
+    # (skip consonant-sound 'u'/'eu'/'one' like 'a user', 'a unit', 'a URL', 'a one-time')
+    def _fix_a_an(m: re.Match[str]) -> str:
+        nxt = m.group(2)
+        if _ENGLISH_A_AN_EXCLUDE_RE.match(nxt):
+            return m.group(0)
+        return f"{m.group(1)}n {nxt}"
+
+    s = re.sub(r"\b([Aa])\s+([aeiouAEIOU][a-zA-Z]+)", _fix_a_an, s)
     return s.strip(" ,;:-")
 
 
@@ -851,17 +1093,62 @@ def ensure_anchors_in_notes(source_text: str, raw_notes: str, max_bullets: int |
     return out
 
 
-def strip_prose_to_choppy_notes(source_text: str, max_bullets: int | None = None) -> str:
+_FP_FRAME_SUBS: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"\b(?:in\s+my\s+(?:own\s+)?(?:opinion|experience|view)|from\s+my\s+perspective|personally|honestly|frankly|to\s+me|for\s+me)\s*,?\s*", re.IGNORECASE), ""),
+    (re.compile(r"\b(?:i\s+was|we\s+were)\s+(?:completely\s+|truly\s+|really\s+)?(?:blown\s+away|impressed|struck|amazed|surprised|captivated)\s+by\s+", re.IGNORECASE), "standout: "),
+    (re.compile(r"\b(?:rarely\s+have\s+i\s+heard|i\s+rarely\s+hear|we\s+rarely\s+hear|rarely\s+do\s+we\s+hear)\s+(?:such\s+)?(?:a\s+|an\s+)?", re.IGNORECASE), "rare "),
+    (re.compile(r"\b(?:i|we)\s+(?:really\s+|truly\s+)?(?:think|believe|feel|found|noticed|saw|heard|suspect)\s+(?:that\s+)?", re.IGNORECASE), ""),
+    (re.compile(r"\b(?:i|we)\s+(?:really\s+|truly\s+)?(?:love|loved|admire|admired|enjoy|enjoyed)\s+(?:how\s+)?", re.IGNORECASE), "notable: "),
+    (re.compile(r"\b(?:i|we)\s+(?:also\s+)?(?:have\s+)?(?:observed|tested|tried|plugged\s+in|dug\s+into)\s+(?:that\s+)?", re.IGNORECASE), ""),
+]
+
+
+def strip_first_person_framing(text: str) -> str:
+    """Strip English first-person opinion/anecdote framing outside quotes when person='none' is explicitly requested.
+
+    Preserves quoted titles/lyrics/dialogue ("..." / “...”) 100% verbatim while stripping
+    'In my opinion', 'I was blown away by', 'We rarely hear', etc. so pre-RLHF base models
+    render clean third-person prose instead of echoing first-person input syntax.
+    """
+    s = (text or "").strip()
+    if not s or is_likely_non_english(s):
+        return s
+    saved_q: list[str] = []
+
+    def _save_q(m: re.Match[str]) -> str:
+        saved_q.append(m.group(0))
+        return f"__FPQ{len(saved_q) - 1}__"
+
+    out = re.sub(r'"[^"\n]+"|\u201c[^\u201d\n]+\u201d', _save_q, s)
+    for pat, rep in _FP_FRAME_SUBS:
+        out = pat.sub(rep, out)
+    out = re.sub(r"\s+([,.;:!?])", r"\1", out)
+    out = re.sub(r"\s+", " ", out).strip(" ,;:-")
+    for qi, qv in enumerate(saved_q):
+        out = out.replace(f"__FPQ{qi}__", qv)
+    return out or s
+
+
+def strip_prose_to_choppy_notes(
+    source_text: str,
+    max_bullets: int | None = None,
+    *,
+    aggressive: bool = False,
+    person: str = "auto",
+) -> str:
     """Deterministic Information-Bottleneck stripper: convert input into choppy shorthand notes (100% anchors).
 
     Adapts naturally to input length and structure with zero arbitrary 8-bullet truncation:
     - Ultra-short inputs (taglines, titles, subtitles <= 14 words) stay as a crisp 1-line note.
     - Explicit bulleted lists preserve all user bullets verbatim (with anchor safety net).
-    - Longer prose keeps every clause unless the caller passes max_bullets, so trailing facts are never silently dropped.
+    - Longer prose scales dynamically with word count so trailing facts are never silently dropped.
     """
     cleaned = detox_dashes_and_quotes(source_text or "").strip()
     if not cleaned:
         return "- concise factual update"
+
+    eff_person = (person or "auto").strip().lower()
+    strip_fp = (eff_person == "none") and (not is_likely_non_english(cleaned))
 
     raw_lines = [ln.strip() for ln in cleaned.splitlines() if ln.strip()]
     # Preserve explicit bulleted fact lists without arbitrary truncation (still strip AI slop filler)
@@ -870,13 +1157,15 @@ def strip_prose_to_choppy_notes(source_text: str, max_bullets: int | None = None
         cleaned_bullets = []
         for ln in raw_lines:
             c = _strip_ai_filler_preserving_grammar(ln)
+            if strip_fp:
+                c = strip_first_person_framing(c)
             c = re.sub(r"\s+([,.;:!?])", r"\1", c)
             c = re.sub(r"\s+", " ", c).strip(" ,;:-")
             if c:
                 cleaned_bullets.append(c)
         return ensure_anchors_in_notes(cleaned, "\n".join(cleaned_bullets) or cleaned, max_bullets=eff_cap)
 
-    total_words = len(cleaned.split())
+    total_words = effective_word_count(cleaned)
     # Ultra-short copy (tagline, title, subtitle): strip into choppy non-grammatical shorthand
     # so pure pre-RLHF base models generate fresh voice phrasing instead of echoing verbatim.
     if total_words <= 14:
@@ -884,6 +1173,8 @@ def strip_prose_to_choppy_notes(source_text: str, max_bullets: int | None = None
         _short_glue = {"a", "an", "the", "that", "which", "is", "are", "was", "were", "very", "just", "really"}
         for ln in raw_lines:
             c = _strip_ai_filler_preserving_grammar(ln)
+            if strip_fp:
+                c = strip_first_person_framing(c)
             c = re.sub(r"\s+([,.;:!?])", r"\1", c)
             c = re.sub(r"\s+", " ", c).strip(" ,;:-")
             words = c.split()
@@ -897,10 +1188,16 @@ def strip_prose_to_choppy_notes(source_text: str, max_bullets: int | None = None
         raw_notes = "\n".join(short_lines) if short_lines else f"- {cleaned}"
         return ensure_anchors_in_notes(cleaned, raw_notes, max_bullets=max_bullets)
 
-    # Split prose into clauses (preserving URLs and decimal numbers)
+    # Split prose into clauses (preserving URLs and decimal numbers; also split after sentence-end quotes like `." `)
     protected = re.sub(r"(https?://\S+)", lambda m: m.group(1).replace(".", "__DOT__"), cleaned)
     protected = re.sub(r"(\d)\.(\d)", r"\1__DOT__\2", protected)
-    raw_clauses = re.split(r"(?:[.!?;]\s+|\n+|\s*,\s+(?:and|but|yet|while|so|which)\s+)", protected)
+    raw_clauses = re.split(r'(?:(?<=[.!?;]["\u201d])\s+|[.!?;]\s+|(?<=[。！？])\s*|\n+|\s*,\s+(?:and|but|yet|while|so|which)\s+)', protected)
+
+    non_en_prose = is_likely_non_english(cleaned)
+    _prose_glue = {"a", "an", "the", "that", "which", "very", "just", "really", "actually", "basically", "literally"}
+    if aggressive:
+        _prose_glue = _prose_glue | {"is", "are", "was", "were", "this", "these", "those", "it", "its"}
+    de_glue_prose = (not non_en_prose) and (aggressive or (15 <= total_words <= 55))
 
     bullets: list[str] = []
     for clause in raw_clauses:
@@ -908,23 +1205,69 @@ def strip_prose_to_choppy_notes(source_text: str, max_bullets: int | None = None
         if not c:
             continue
         c = _strip_ai_filler_preserving_grammar(c)
+        if strip_fp:
+            c = strip_first_person_framing(c)
         c = re.sub(r"^(?:hi|hello|hey|dear)\s+([A-Z][a-z]+)\b,?\s*", r"replying to \1: ", c, flags=re.IGNORECASE)
         c = re.sub(r"\s+([,.;:!?])", r"\1", c)
         c = re.sub(r",\s*,+", ",", c)
         c = re.sub(r"\s+", " ", c).strip(" ,;:-")
         words = c.split()
-        if len(words) < 2:
+        if effective_word_count(c) < 2:
             continue
-        # Keep choppy fragments (split overly long clauses >15w at natural midpoint)
-        if len(words) > 15:
+        if de_glue_prose and len(words) > 5:
+            # Never strip articles/glue words inside verbatim quoted lyrics or dialogue ("..." / “...”)
+            saved_q: list[str] = []
+            def _save_q(m: re.Match[str]) -> str:
+                saved_q.append(m.group(0))
+                return f"__QSPAN{len(saved_q) - 1}__"
+            c_qsafe = re.sub(r'"[^"\n]+"|\u201c[^\u201d\n]+\u201d', _save_q, c)
+            q_words = c_qsafe.split()
+            chopped = [
+                w for w in q_words
+                if w.startswith("__QSPAN")
+                or (w.lower().strip(".,!?;:") not in _prose_glue)
+                or (w[0].isupper() and w.lower() not in _prose_glue)
+            ]
+            if len(chopped) >= 4:
+                c = " ".join(chopped)
+                for qi, qv in enumerate(saved_q):
+                    c = c.replace(f"__QSPAN{qi}__", qv)
+                words = c.split()
+        # Keep choppy fragments without slicing idioms/number phrases (e.g. "$10 flat and cut") blindly in half
+        if len(words) > 18:
             mid = len(words) // 2
-            bullets.append(f"- {' '.join(words[:mid]).strip(' ,;:')}")
-            bullets.append(f"- {' '.join(words[mid:]).strip(' ,;:')}")
+            _split_conj = {
+                "and", "but", "while", "so", "which", "because", "when", "where", "before", "after",
+                "et", "mais", "puis", "quand", "tandis", "alors", "sans", "car", "parce", "dont", "avant", "apres", "après", "ou", "où",
+                "y", "pero", "mientras", "porque", "cuando", "donde", "antes", "despues", "después", "sin", "mas", "e", "ma", "mentre", "perche", "perché",
+                "und", "aber", "oder", "weil", "wenn", "während", "bevor", "nachdem", "ohne", "denn", "sondern",
+            }
+            split_idx = None
+            best_dist = 999
+            for j in range(4, len(words) - 4):
+                w_low = words[j].lower().strip(".,;:")
+                prev_punct = words[j - 1].endswith((",", ";", ":"))
+                if w_low in _split_conj or prev_punct:
+                    dist = abs(j - mid)
+                    if dist < best_dist:
+                        best_dist = dist
+                        split_idx = j
+            if split_idx is not None:
+                bullets.append(f"- {' '.join(words[:split_idx]).strip(' ,;:')}")
+                bullets.append(f"- {' '.join(words[split_idx:]).strip(' ,;:')}")
+            elif len(words) > 26:
+                bullets.append(f"- {' '.join(words[:mid]).strip(' ,;:')}")
+                bullets.append(f"- {' '.join(words[mid:]).strip(' ,;:')}")
+            else:
+                bullets.append(f"- {c}")
         else:
             bullets.append(f"- {c}")
 
-    # No default cap, like bulleted notes: a cap cut off the last facts of long notes
-    dyn_cap = max_bullets if (max_bullets is not None and max_bullets > 0) else None
+    dyn_cap = (
+        max_bullets
+        if (max_bullets is not None and max_bullets > 0)
+        else min(140, max(len(bullets), 8))
+    )
     raw_notes = "\n".join(bullets[:dyn_cap]) if bullets else f"- {cleaned[:160]}"
     return ensure_anchors_in_notes(cleaned, raw_notes, max_bullets=dyn_cap)
 
@@ -1033,15 +1376,15 @@ def glossary_definition_leak(
             if ":" in ln:
                 defs.append(ln.split(":", 1)[1])
 
-    cand_words = re.findall(r"[a-z0-9]+", candidate_text.lower())
+    cand_words = re.findall(r"[^\W_]+", candidate_text.lower())
     if len(cand_words) < 5:
         return False
     cand_5 = {tuple(cand_words[i : i + 5]) for i in range(len(cand_words) - 4)}
-    src_words = re.findall(r"[a-z0-9]+", (source_text or "").lower())
+    src_words = re.findall(r"[^\W_]+", (source_text or "").lower())
     src_5 = {tuple(src_words[i : i + 5]) for i in range(max(0, len(src_words) - 4))}
 
     for d in defs:
-        dw = re.findall(r"[a-z0-9]+", d.lower())
+        dw = re.findall(r"[^\W_]+", d.lower())
         if len(dw) < 5:
             continue
         for i in range(len(dw) - 4):
@@ -1066,7 +1409,7 @@ def infer_input_structure(
     cleaned = (source_text or "").strip()
     lines = [ln.strip() for ln in cleaned.splitlines() if ln.strip()]
     paras = [p.strip() for p in re.split(r"\n\s*\n+", cleaned) if p.strip()]
-    src_wc = max(1, len(cleaned.split()))
+    src_wc = max(1, effective_word_count(cleaned))
 
     req_fmt = (requested_format or "").strip()
     req_low = req_fmt.lower()
@@ -1081,7 +1424,7 @@ def infer_input_structure(
             (lines and _EMAIL_GREETING_RE.match(lines[0])) or _EMAIL_SIGNOFF_RE.search(cleaned)
         )
         has_headings = bool(_HEADING_LINE_RE.search(cleaned))
-        sent_breaks = len(re.findall(r"[.!?](?:\s+|$)", cleaned))
+        sent_breaks = len(re.findall(r"(?:[.!?](?:\s+|$)|[。！？])", cleaned))
 
         if len(lines) == 1 and src_wc <= 12 and sent_breaks <= 1:
             inferred_fmt = "tagline" if src_wc <= 9 else "title"
@@ -1113,11 +1456,10 @@ def infer_input_structure(
         tw = int(target_words)
     elif is_short_copy:
         tw = max(3, src_wc)
-    elif src_wc >= 45:
-        # Proven breathing room (~1.45x) keeps longer drafts in the Pangram-human logit band without inflating short copy
-        tw = max(116, min(700, int(round(src_wc * 1.45))))
     else:
-        tw = max(12, src_wc)
+        # Concise human translation: match or slightly tighten input length (~0.92x for >=45w drafts)
+        # instead of inflating 1.45x with padded filler paragraphs, while allowing long documents up to 1800w.
+        tw = max(12, min(1800, int(round(src_wc * (0.92 if src_wc >= 45 else 0.96)))))
 
     return {
         "format": inferred_fmt or "post",
@@ -1141,6 +1483,7 @@ def build_prompt(
     norm_facts = normalize_sparse_notes(facts)
     guidelines = (
         "Guidelines: Write authentic, direct, self-contained prose covering ONLY the concrete facts below. "
+        "Keep it tight and concise (same length or shorter than the facts, no filler paragraphs). "
         "No corporate hype, no em-dashes, no quote wrapping, no invented names or links, "
         "no trailing colon to missing media."
     )
@@ -1171,7 +1514,7 @@ def build_translate_prompt(
 ) -> str:
     """Build the proven Cond D+ 1-to-1 Anti-Copy Voice Translator prompt (prose -> target voice)."""
     src = (source_draft or "").strip()
-    tw = int(target_words) if (target_words is not None and int(target_words) > 0) else max(4, len(src.split()))
+    tw = int(target_words) if (target_words is not None and int(target_words) > 0) else max(4, effective_word_count(src))
     parts = [
         f"Voice: {voice.strip()}",
         f"Format: {fmt.strip()} (~{tw} words)",
@@ -1207,7 +1550,7 @@ def build_telegraphic_prompt(
     if target_words is not None and int(target_words) > 0:
         tw = int(target_words)
     else:
-        fact_words = len(norm_facts.split())
+        fact_words = effective_word_count(norm_facts)
         tw = max(40, int(round(fact_words * 1.25))) if fact_words > 0 else 140
     guidelines = (
         "Guidelines: Translate ONLY the telegraphic facts below into the target voice using fresh natural cadence. "
@@ -1328,27 +1671,52 @@ STRUCTURAL_PATTERNS: list[tuple[str, str]] = [
     ("em_dash", r"[\u2014\u2013]|(?<!-)--(?!-)"),
     (
         "not_x_but_y",
-        r"\b(?:not\s+(?:just|only|merely)\b.{1,65}\bbut\b|it(?:'s|\u2019s|\s+is)\s+not\s+(?:just|only|about)\b|doesn(?:'t|\u2019t)\s+just\b|goes\s+beyond\s+(?:just|simply|merely)\b|more\s+than\s+just\b)",
+        r"\b(?:not\s+(?:just|only|merely)\b.{1,75}\bbut\b|it(?:'s|\u2019s|\s+is)\s+not\s+(?:just|only|merely|about|that)\b|doesn(?:'t|\u2019t)\s+just\b|don(?:'t|\u2019t)\s+just\b|goes\s+beyond\s+(?:just|simply|merely)\b|more\s+than\s+just\b)",
+    ),
+    # Cross-sentence binary contrasts ported from sam-paech/slop-score (Stage 1) + blader/humanizer §1
+    (
+        "cross_sent_contrast",
+        r"(?:(?<=^)|(?<=[.?!]\s))[^.?!]{0,140}?\b(?:is\s+not|are\s+not|was\s+not|were\s+not|isn(?:'t|\u2019t)|aren(?:'t|\u2019t)|wasn(?:'t|\u2019t)|weren(?:'t|\u2019t)|does\s+not\s+mean|doesn(?:'t|\u2019t)\s+mean)\b[^.?!]{0,120}[.;:?!]\s*(?:it(?:'s|\u2019s|\s+(?:is|was|means))|they(?:'re|\u2019re|\s+(?:are|were))|that(?:'s|\u2019s|\s+is))\b(?!\s+not\b)",
+    ),
+    (
+        "negative_listing",
+        r"\bnot\s+(?:a|an|the|just)\s+[^.!?]{2,35}[.!?]\s+not\s+(?:a|an|the|just)\s+[^.!?]{2,35}[.!?]",
     ),
     (
         "dramatic_closer",
-        r"\b(?:that\s+is\s+the\s+real\s+win|that\s+distinction\s+matters|read\s+that\s+again|let\s+that\s+sink\s+in|the\s+message\s+(?:was|is)\s+clear|the\s+future\s+looks\s+bright|exciting\s+times\s+(?:lie\s+)?ahead|a\s+step\s+in\s+the\s+right\s+direction|stops?\s+\w+ing\s+and\s+starts?\s+\w+ing)\b",
+        r"\b(?:that\s+is\s+the\s+real\s+win|that\s+distinction\s+matters|this\s+distinction\s+matters|read\s+that\s+again|let\s+that\s+sink\s+in|the\s+message\s+(?:was|is)\s+clear|the\s+future\s+looks\s+bright|exciting\s+times\s+(?:lie\s+)?ahead|a\s+step\s+in\s+the\s+right\s+direction|stops?\s+\w+ing\s+and\s+starts?\s+\w+ing|that(?:'s|\u2019s)\s+it\.\s+that(?:'s|\u2019s)\s+the\s+whole\s+thing|only\s+time\s+will\s+tell|that(?:'s|\u2019s)\s+where\s+you,\s+as\b)\b",
     ),
     (
         "pseudo_deep",
-        r"\b(?:at\s+its\s+core|the\s+real\s+question\s+is|what\s+really\s+matters|the\s+heart\s+of\s+the\s+matter|the\s+deeper\s+issue|at\s+the\s+intersection\s+of|the\s+realities\s+of|in\s+a\s+world\s+where|in\s+today(?:'s|\u2019s)\s+(?:fast-paced|modern|digital|evolving|ever-evolving))\b",
+        r"\b(?:at\s+its\s+core|the\s+real\s+question\s+is|what\s+really\s+matters|the\s+heart\s+of\s+the\s+matter|the\s+deeper\s+issue|at\s+the\s+intersection\s+of|the\s+realities\s+of|in\s+a\s+world\s+where|in\s+today(?:'s|\u2019s)\s+(?:fast-paced|modern|digital|evolving|ever-evolving)|the\s+uncomfortable\s+truth\s+is|it(?:'s|\u2019s)\s+a\s+reminder\s+that)\b",
+    ),
+    (
+        "faux_insight_setup",
+        r"\b(?:what\s+most\s+people\s+get\s+wrong|here(?:'s|\u2019s)\s+what\s+nobody\s+tells\s+you|the\s+part\s+everyone\s+misses|this\s+is\s+the\s+part\s+most\s+people\s+skip|this\s+phenomenon\s+is\s+familiar\s+to|the\s+underlying\s+tradeoff\s+is\s+straightforward|what\s+if\s+i\s+told\s+you|plot\s+twist\s*:|think\s+about\s+it\s*:)\b",
+    ),
+    (
+        "colon_reveal",
+        r"(?:^|[.!?]\s+)the\s+(?:best\s+part|catch|result|takeaway|secret|detail\s+that\s+makes\s+it\s+work|real\s+win|bottom\s+line)\s*:\s+[a-z]",
     ),
     (
         "staged_runup",
-        r"\b(?:let(?:'s|\u2019s)\s+(?:dive\s+in|explore|break\s+this\s+down|be\s+honest)|here(?:'s|\u2019s)\s+(?:the\s+thing|what\s+you\s+need\s+to\s+know|the\s+kicker|the\s+best\s+part)|without\s+further\s+ado|it\s+is\s+(?:important|worth)\s+(?:to\s+note|noting|mentioning)|this\s+is\s+where\s+it\s+gets\s+interesting)\b",
+        r"\b(?:let(?:'s|\u2019s)\s+(?:dive\s+in|explore|break\s+this\s+down|be\s+honest)|here(?:'s|\u2019s)\s+(?:the\s+thing|what\s+you\s+need\s+to\s+know|the\s+kicker|the\s+best\s+part)|without\s+further\s+ado|it\s+is\s+(?:important|worth)\s+(?:to\s+note|noting|mentioning)|it(?:'s|\u2019s)\s+worth\s+noting|this\s+is\s+where\s+it\s+gets\s+interesting|let\s+me\s+be\s+clear|real\s+talk\s*[,:])\b",
     ),
     (
         "arguing_no_one",
         r"\b(?:don(?:'t|\u2019t)\s+get\s+me\s+wrong|this\s+isn(?:'t|\u2019t)\s+(?:mainly\s+)?about|this\s+is\s+not\s+to\s+say|a\s+tempting\s+approach\s+would\s+be|one\s+might\s+be\s+tempted\s+to)\b",
     ),
     (
+        "weasel_authority",
+        r"\b(?:experts\s+(?:argue|agree|believe)|observers\s+have\s+cited|industry\s+reports\s+suggest|widely\s+regarded\s+as|studies\s+show\s+that)\b",
+    ),
+    (
+        "metadiscourse_closer",
+        r"(?:^|[.!?]\s+)(?:ultimately|in\s+conclusion|overall|to\s+summarize|in\s+summary)\s*,|\b(?:that\s+last\s+part\s+matters\s+more\s+than\s+it\s+sounds|as\s+you\s+can\s+see\s*,|this\s+shows\s+the\s+importance\s+of)\b",
+    ),
+    (
         "inflated_sig",
-        r"\b(?:stands?\s+as\s+a\s+testament|a\s+(?:pivotal|crucial|defining)\s+moment|plays?\s+a\s+(?:key|crucial|pivotal|vital)\s+role|underscores?\s+(?:its|the)\s+importance|setting\s+the\s+stage\s+for|evolving\s+landscape|indelible\s+mark|continues?\s+to\s+thrive|lasting\s+legacy|broader\s+movement)\b",
+        r"\b(?:stands?\s+as\s+a\s+testament|a\s+(?:pivotal|crucial|defining)\s+moment|plays?\s+a\s+(?:key|crucial|pivotal|vital)\s+role|underscores?\s+(?:its|the)\s+(?:importance|significance)|setting\s+the\s+stage\s+for|evolving\s+landscape|indelible\s+mark|continues?\s+to\s+thrive|lasting\s+legacy|broader\s+movement|solidifies?\s+its\s+position)\b",
     ),
     (
         "participle_tail",
@@ -1356,18 +1724,60 @@ STRUCTURAL_PATTERNS: list[tuple[str, str]] = [
     ),
     (
         "copula_dodge",
-        r"\b(?:serves?\s+as\s+(?:a|an|the)|stands?\s+as\s+(?:a|an|the)|boasts?\s+(?:over|more\s+than|a\s+))\b",
+        r"\b(?:serves?\s+as\s+(?:a|an|the)|stands?\s+as\s+(?:a|an|the)|functions?\s+as\s+(?:a|an|the)|boasts?\s+(?:over|more\s+than|a\s+))\b",
+    ),
+    (
+        "forced_triad_rhythm",
+        r"\bthe\s+(?:more|less|faster|better|smaller|bigger|stronger)\s+[^,.!?]{2,30},\s+the\s+(?:more|less|faster|better|smaller|bigger|stronger)\s+[^,.!?]{2,30},\s+and\s+the\s+(?:more|less|faster|better|smaller|bigger|stronger)\b",
+    ),
+    (
+        "generic_saas_opener",
+        r"^(?:scale\s+your\s+(?:application|business|team|workflow)\s+to\s+millions|the\s+first\s+step\s+in\s+\w+ing\s+up\b|today\s+we(?:'re|\u2019re|\s+are)\s+(?:excited|thrilled|proud|delighted)\s+to\s+(?:announce|introduce|share|unveil|launch))",
     ),
     (
         "broken_grammar",
-        r"\b(?:to\s+into|lets?\s+[a-z][a-z\s]{1,28}\s+to\s+[a-z]+)\b",
+        r"\b(?:to\s+into|lets?\s+[a-z][a-z\s]{1,28}\s+to\s+[a-z]+|sign-off\s+after-signing)\b",
     ),
     (
         "markdown_or_meta",
-        r"(?:\*\*[^*\n]{2,}\*\*|^#{1,4}\s|^(?:sure|certainly|of\s+course|here(?:'s|\u2019s|\s+is)\s+(?:the|a|your)|great\s+question|i\s+hope\s+this\s+helps|messaging\s+for|tone:|target\s+audience:|key\s+points?:))",
+        r"(?:\*\*[^*\n]{2,}\*\*|^#{1,4}\s|^(?:sure[!.,]?\s+(?:here|i(?:'ll|'d|\s+can))|certainly[!.,]?\s+(?:here|i(?:'ll|'d|\s+can))|of\s+course[!.]\s+(?:here|i(?:'ll|'d|\s+can)|let)|here(?:'s|\u2019s|\s+is)\s+(?:the|a|your)\s+(?:draft|post|essay|rewrite|email|article|summary)|great\s+question[!.]|i\s+hope\s+this\s+helps|messaging\s+for|tone:|target\s+audience:|key\s+points?:))",
     ),
     ("curly_quote", r"[\u201c\u201d]"),
 ]
+
+# Strong patterns where even 1 hit in Sentence 1 triggers heavy 2x opener penalty during K=6 selection
+_SENTENCE1_OPENER_SLOP_NAMES: set[str] = {
+    "not_x_but_y",
+    "cross_sent_contrast",
+    "negative_listing",
+    "pseudo_deep",
+    "faux_insight_setup",
+    "colon_reveal",
+    "staged_runup",
+    "arguing_no_one",
+    "inflated_sig",
+    "generic_saas_opener",
+    "markdown_or_meta",
+    "weasel_authority",
+}
+
+_STRONG_TRAINING_SLOP_NAMES: set[str] = {
+    "not_x_but_y",
+    "cross_sent_contrast",
+    "negative_listing",
+    "dramatic_closer",
+    "pseudo_deep",
+    "faux_insight_setup",
+    "staged_runup",
+    "inflated_sig",
+    "generic_saas_opener",
+    "weasel_authority",
+    "markdown_or_meta",
+}
+
+_ANY_EMOJI_RE = re.compile(
+    r"[\U0001f300-\U0001faff\U00002702-\U000027b0\U0001f1e6-\U0001f1ff]"
+)
 
 BANNED_LEXICON: list[str] = [
     "delve", "delves", "delving", "delved", "tapestry", "tapestries", "testament",
@@ -1408,7 +1818,7 @@ _COMMENT_CTA_RE = re.compile(
 )
 _MID_DOC_OPENER_RE = re.compile(
     r"(?:^(?:"
-    r"thanks\s+for\s+reaching\s+out"
+    r"(?:thanks|thank\s+you)\s+for\b"
     r"|thanks[,!]\s+"
     r"|(?:hi|hey|hello|dear)\s+[A-Z]?"
     r"|sounds\s+good\b"
@@ -1421,7 +1831,7 @@ _MID_DOC_OPENER_RE = re.compile(
     re.IGNORECASE,
 )
 _STRIPPABLE_MID_DOC_GREETING_RE = re.compile(
-    r"^(?:thanks\s+for\s+reaching\s+out[^.!?\n]*[.!?]\s+|(?:hi|hey|hello)\s+[A-Za-z0-9_.'-]{1,24}[,!]\s+|sounds\s+good[^.!?\n]*[.!?]\s+)",
+    r"^(?:(?:thanks|thank\s+you)\s+for\b[^.!?\n]*[.!?]\s+|(?:hi|hey|hello)\s+[A-Za-z0-9_.'-]{1,24}[,!]\s+|sounds\s+good[^.!?\n]*[.!?]\s+)",
     re.IGNORECASE,
 )
 
@@ -1456,6 +1866,21 @@ COMMON_CAP_WORDS: set[str] = {
     "teams", "utilities", "companies", "customers", "organizations", "engineers", "scientists",
     "flat", "full", "simple", "direct", "early", "real", "fast", "clean", "clear", "open",
     "ai", "api", "ci", "pr", "prs", "fx", "cpu", "gpu", "oltp", "etl", "sku", "skus", "cad",
+    # French / Spanish / German sentence-start articles, pronouns, and adverbs (prevents false
+    # proper-noun flags on non-English prose while still catching real invented first names)
+    "le", "la", "les", "un", "une", "des", "du", "au", "aux", "il", "ils", "elle", "elles",
+    "tu", "je", "nous", "vous", "mais", "puis", "alors", "dans", "pour", "sur", "sous", "avec",
+    "sans", "chez", "vers", "tout", "tous", "toute", "toutes", "cette", "cet", "ces", "son",
+    "sa", "ses", "mon", "ma", "mes", "ton", "ta", "tes", "quand", "comme", "pendant", "après",
+    "avant", "depuis", "entre", "voici", "voilà", "rien", "personne", "jamais", "toujours",
+    "encore", "déjà", "soudain", "bientôt", "parfois", "même", "autre", "autres", "chaque",
+    "quelque", "quelques", "plusieurs", "certains", "certaines", "ici", "là", "ce", "celui",
+    "celle", "ceux", "celles", "dont", "où", "si", "car", "donc", "or", "ni", "peut",
+    "el", "los", "las", "una", "pero", "para", "luego", "entonces", "también", "cuando", "aunque",
+    "porque", "sobre", "desde", "hasta", "donde", "mientras", "todo", "todos", "toda", "todas",
+    "mas", "depois", "então", "quando", "também", "ainda", "sempre", "nunca", "como", "entre",
+    "ma", "poi", "allora", "anche", "perché", "mentre", "tutto", "tutti", "questo", "questa",
+    "der", "die", "das", "ein", "eine", "und", "aber", "auch", "noch", "schon", "wenn", "weil", "dann",
     "vpc", "soc", "rbac", "nda", "msa", "sla", "sdk", "cli", "llm", "llms", "ml", "ui", "ux",
     "january", "february", "march", "april", "may", "june", "july", "august", "september",
     "october", "november", "december", "monday", "tuesday", "wednesday", "thursday", "friday",
@@ -1636,12 +2061,17 @@ def compute_translation_max_tokens(
     target_words: int | None = None,
     default_max_tokens: int = 512,
 ) -> int:
-    """Scale generation token ceiling with safe headroom so vLLM NEVER hard-clips mid-sentence."""
+    """Scale generation token ceiling with safe headroom so vLLM NEVER hard-clips mid-sentence
+    without letting runaway long-doc candidates stall parallel decoding."""
     src_words = max(1, len((source_text or "").split()))
     ref_words = int(target_words) if (target_words and int(target_words) > 0) else src_words
-    # Always grant >= 120 tokens headroom (2.4x target_words + 24) so short copy never truncates mid-clause;
-    # enforce tight length via candidate ranking and complete-sentence trimming instead of hard token clips.
-    ideal_cap = max(120, min(4096, int(ref_words * 2.4 + 24)))
+    # Grant generous 2.4x headroom on short/medium copy (<=220w) so nothing clips mid-clause,
+    # then smoothly taper to ~1.65x + 190 tokens on long documents (>220w) so 1 rambling candidate
+    # cannot decode 3,600+ tokens and stall the entire parallel batch.
+    if ref_words <= 220:
+        ideal_cap = max(120, min(4096, int(ref_words * 2.4 + 24)))
+    else:
+        ideal_cap = max(552, min(4096, int(ref_words * 1.65 + 190)))
     if requested_max_tokens == default_max_tokens:
         return ideal_cap
     if ref_words <= 80 and requested_max_tokens > max(ideal_cap, 224):
@@ -1685,8 +2115,15 @@ def has_prompt_echo(text: str) -> bool:
 
 
 def _para_norm_tokens(p: str) -> tuple[str, list[str]]:
-    norm = re.sub(r"[^a-z0-9\s]", "", (p or "").lower())
+    raw = (p or "").lower()
+    norm = re.sub(r"[^\w\s]", "", raw).replace("_", "")
     norm = re.sub(r"\s+", " ", norm).strip()
+    if not norm:
+        return "", []
+    if is_cjk_heavy(raw):
+        compact = re.sub(r"\s+", "", norm)
+        shingles = [compact[i : i + 2] for i in range(max(0, len(compact) - 1))] if len(compact) >= 2 else [compact]
+        return compact, shingles
     return norm, norm.split()
 
 
@@ -1772,15 +2209,24 @@ def clean_generated_text(
 def _extract_entities_and_numbers(text: str) -> tuple[set[str], set[str]]:
     nums = set(re.findall(r"\$?\d+(?:[.,]\d+)?%?[kKmMbB]?\+?", text))
     caps: set[str] = set()
-    for m in re.finditer(r"\b([A-Z][A-Za-z0-9]*(?:[-'][A-Z][A-Za-z0-9]*)*)\b", text):
+    de_mode = is_likely_german(text)
+    for m in re.finditer(r"\b([A-ZÀ-ÖØ-Þ][^\W_]*(?:[-'][A-ZÀ-ÖØ-Þ][^\W_]*)*)\b", text):
         w = m.group(1)
         wl = w.lower()
         if wl in COMMON_CAP_WORDS or len(w) <= 1:
             continue
         prefix = text[max(0, m.start() - 4) : m.start()]
-        at_start = m.start() == 0 or bool(re.search(r'(?:[.!?\n:"\u201c]\s*)$', prefix))
-        is_camel_or_brand = bool(re.search(r"[a-z][A-Z]", w)) or (wl in CORPUS_PRIOR_BRANDS)
-        if (not at_start) or is_camel_or_brand:
+        at_start = m.start() == 0 or bool(re.search(r'(?:[.!?\n:"\u201c\u00ab]\s*)$', prefix))
+        is_camel_or_brand = (
+            bool(re.search(r"[a-z][A-Z]", w))
+            or bool(re.search(r"[A-Za-z]\d|\d[A-Za-z]", w))
+            or (w.isupper() and len(w) >= 2)
+            or (wl in CORPUS_PRIOR_BRANDS)
+        )
+        if de_mode:
+            if is_camel_or_brand:
+                caps.add(wl)
+        elif (not at_start) or is_camel_or_brand:
             caps.add(wl)
     return caps, nums
 
@@ -1796,9 +2242,9 @@ def entity_lock_check(source_text: str, candidate_text: str) -> tuple[bool, list
             viols.append(f"brand_leak:{brand}")
 
     cand_caps, cand_nums = _extract_entities_and_numbers(candidate_text)
-    src_words = set(re.findall(r"[a-z0-9]+", src_low))
+    src_words = set(re.findall(r"[^\W_]+", src_low))
     for ent in sorted(cand_caps):
-        parts = re.findall(r"[a-z0-9]+", ent)
+        parts = re.findall(r"[^\W_]+", ent)
         if not any(p in src_words for p in parts):
             viols.append(f"new_entity:{ent}")
 
@@ -1880,7 +2326,7 @@ def editorial_slop_gate(
     t = text.strip()
     viols: list[str] = []
 
-    if len(t.split()) < min_words:
+    if effective_word_count(t) < min_words:
         viols.append("too_short")
 
     if not allow_quotes:
@@ -1897,15 +2343,27 @@ def editorial_slop_gate(
     for w in lex_hits:
         viols.append(f"slop_word:{w}")
 
-    sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", t) if len(s.strip().split()) >= 3]
+    sents = [s.strip() for s in split_sentences(t) if effective_word_count(s) >= 2]
     if len(sents) >= 3:
-        starters = [re.sub(r"[^a-z]", "", s.split()[0].lower()) for s in sents]
+        starters = [re.sub(r"[^\w]", "", s.split()[0].lower()).replace("_", "") for s in sents if s.split()]
         for i in range(len(starters) - 2):
             if starters[i] and starters[i] == starters[i + 1] == starters[i + 2]:
                 viols.append("repeated_openers")
                 break
+        # Staccato fragment chain (blader/humanizer §2 + no-ai-slop): 3+ consecutive ultra-short sentences (<=6w)
+        # e.g. "The team can execute. They know how to build. That's your job."
+        run = 0
+        for s in sents:
+            sw = effective_word_count(s)
+            if 2 <= sw <= 6 and not _EMAIL_GREETING_RE.match(s) and not _EMAIL_SIGNOFF_RE.match(s):
+                run += 1
+                if run >= 3:
+                    viols.append("staccato_chain")
+                    break
+            else:
+                run = 0
 
-    slens = [len(s.split()) for s in sents]
+    slens = [len(s.split()) for s in sents if len(s.split()) >= 3]
     if len(slens) >= 3:
         mu = sum(slens) / len(slens)
         burst = math.sqrt(sum((x - mu) ** 2 for x in slens) / len(slens))
@@ -1920,6 +2378,102 @@ def editorial_slop_gate(
             viols.extend(ent_viols)
 
     return len(viols) == 0, viols, round(burst, 2)
+
+
+def detect_sentence1_opener_slop(text: str) -> list[str]:
+    """Detect AI-slop linguistic structures specifically in the opening sentence (or S1->S2 contrast pair).
+
+    Pure pre-RLHF 2025/2026 base models have zero voice-LoRA tokens in KV cache on tokens 1-15 after 'Post:\\n',
+    so Sentence 1 is where generic web-AI openers ('It's not just...', 'This phenomenon...', 'The first step isn't...')
+    are most likely to fire. Scoring S1 at 2x weight lets K=6 selection pick human-opening candidates cleanly.
+    """
+    t = (text or "").strip()
+    if not t:
+        return []
+    sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n\s*\n+", t) if s.strip()]
+    if not sents:
+        return []
+    s1 = sents[0]
+    s12 = " ".join(sents[:2]) if len(sents) >= 2 else s1
+    hits: list[str] = []
+    for name, pat in STRUCTURAL_PATTERNS:
+        if name not in _SENTENCE1_OPENER_SLOP_NAMES:
+            continue
+        target = s12 if name in ("cross_sent_contrast", "negative_listing") else s1
+        if re.search(pat, target, flags=re.IGNORECASE | re.MULTILINE):
+            hits.append(name)
+    for m in _BANNED_LEX_RE.finditer(s1):
+        w = m.group(0).lower()
+        tag = f"slop_word:{w}"
+        if tag not in hits:
+            hits.append(tag)
+    return hits
+
+
+def audit_training_sample_slop(text: str) -> tuple[float, list[str]]:
+    """Score a user training sample for AI-slop contamination (structural + lexical tells).
+
+    Calibrated for near-zero false positives on genuine human writing while quarantining
+    ChatGPT/Claude-drafted posts before they poison a private voice LoRA.
+    """
+    t = (text or "").strip()
+    if not t:
+        return 0.0, []
+    score = 0.0
+    hits: list[str] = []
+    for name, pat in STRUCTURAL_PATTERNS:
+        if name in ("em_dash", "curly_quote"):
+            continue
+        if re.search(pat, t, flags=re.IGNORECASE | re.MULTILINE):
+            weight = 2.5 if name in _STRONG_TRAINING_SLOP_NAMES else 1.2
+            score += weight
+            hits.append(name)
+    lex_hits = sorted(set(m.group(0).lower() for m in _BANNED_LEX_RE.finditer(t)))
+    if lex_hits:
+        score += 1.5 * len(lex_hits)
+        hits.extend(f"slop_word:{w}" for w in lex_hits[:5])
+    # Penalize Sentence-1 AI opener tells slightly harder in training samples too
+    s1_hits = detect_sentence1_opener_slop(t)
+    if s1_hits:
+        score += 1.0 * len(s1_hits)
+    return round(score, 2), hits
+
+
+def detect_dirty_training_sample(text: str) -> str | None:
+    """Catch dirty corpus patterns proved during live rebakes: listicle fragments, @handle credits, hype openers, emoji spam, and AI-slop samples."""
+    t = (text or "").strip()
+    if not t:
+        return "empty"
+    # 1. Stripped-HTML period-less listicles (3+ consecutive short lines without terminal punctuation)
+    lines = [ln.strip() for ln in t.splitlines() if ln.strip()]
+    if len(lines) >= 4:
+        no_punct_run = 0
+        for ln in lines:
+            lw = effective_word_count(ln)
+            if 2 <= lw <= 14 and ln[-1] not in '.!?"\')]\u3002\uff01\uff1f\u300d\u300f\uff09':
+                no_punct_run += 1
+                if no_punct_run >= 3:
+                    return "listicle_fragment"
+            else:
+                no_punct_run = 0
+    # 2. Memorizable GitHub/PR contributor shoutouts ('Thanks to @mikeal for the patch!')
+    if _CONTRIBUTOR_SHOUTOUT_RE.search(t):
+        return "contributor_shoutout"
+    # 3. Hype press-release openers ('We're thrilled/excited to announce/share')
+    if re.match(
+        r"^(?:today\s+)?we(?:'re|\u2019re|\s+are)\s+(?:so\s+|very\s+|super\s+)?(?:excited|thrilled|delighted|proud)\s+to\s+(?:announce|share|introduce|unveil|launch)\b",
+        t,
+        re.IGNORECASE,
+    ):
+        return "hype_opener"
+    # 4. Emoji-heavy spam (>= 4 emoji glyphs in one sample)
+    if len(_ANY_EMOJI_RE.findall(t)) >= 4:
+        return "emoji_spam"
+    # 5. AI-assisted slop quarantine (requires >= 4.5 weighted slop score -> at least 2 strong structural tells or 3+ slop signals)
+    slop_score, _ = audit_training_sample_slop(t)
+    if slop_score >= 4.5:
+        return "ai_slop_sample"
+    return None
 
 
 def evaluate_candidate(
@@ -2034,11 +2588,11 @@ _ANCHOR_HANDLE_RE = re.compile(r"(?<![A-Za-z0-9_.-])@[A-Za-z0-9_][A-Za-z0-9_-]{1
 _ANCHOR_DOLLAR_RE = re.compile(
     r"\$\d+(?:,\d{3})*(?:\.\d+)?(?:[kKmMbB])?\+?(?:/(?:mo|month|yr|year|hr|day|wk|GB|1M))?"
 )
-_ANCHOR_PERCENT_RE = re.compile(r"\b\d+(?:\.\d+)?%")
+_ANCHOR_PERCENT_RE = re.compile(r"(?<![A-Za-z0-9_])\d+(?:\.\d+)?%")
 _ANCHOR_NUMBER_RE = re.compile(
-    r"\b\d+(?:,\d{3})*(?:\.\d+)?(?:/\d+)?(?:[kKmMbBxX]|ms|Gbps|GB|MB|cm|\u00b0C)?\b"
+    r"(?<![A-Za-z0-9_])\d+(?:,\d{3})*(?:\.\d+)?(?:/\d+)?(?:[kKmMbBxX]|ms|Gbps|GB|MB|cm|\u00b0C)?(?![A-Za-z0-9_])"
 )
-_ANCHOR_ENTITY_RE = re.compile(r"\b([A-Z][A-Za-z0-9]*(?:[-./'][A-Za-z0-9]+)*)\b")
+_ANCHOR_ENTITY_RE = re.compile(r"\b([A-ZÀ-ÖØ-Þ][^\W_]*(?:[-./'][^\W_]+)*)\b")
 
 _CONTRACTIONS_IGNORE: set[str] = {
     "we're", "i'm", "it's", "that's", "don't", "doesn't", "didn't", "won't", "can't", "couldn't",
@@ -2190,7 +2744,7 @@ def _anchor_phrase_in_text(phrase: str, cand_text: str) -> bool:
     p_low = phrase.lower().strip()
     if p_low in cand_low:
         return True
-    cand_tokens = set(re.findall(r"[a-z0-9]+", cand_low))
+    cand_tokens = set(re.findall(r"[^\W_]+", cand_low))
     cand_stems = set(cand_tokens) | {w[:-1] for w in cand_tokens if len(w) >= 3 and w.endswith("s")}
     # Normalize common synonyms for high-signal concepts
     syn_map = {
@@ -2203,7 +2757,7 @@ def _anchor_phrase_in_text(phrase: str, cand_text: str) -> bool:
         "paying": {"paying", "paid", "subscribed", "active"},
         "teams": {"team", "teams", "company", "companies", "customer", "customers", "org", "orgs"},
     }
-    p_words = [w for w in re.findall(r"[a-z0-9]+", p_low) if w not in {"zero", "no", "a", "the", "of"}]
+    p_words = [w for w in re.findall(r"[^\W_]+", p_low) if w not in {"zero", "no", "a", "the", "of"}]
     if not p_words:
         return True
     # Check if at least one distinctive word (and head noun or its synonym) survives
@@ -2264,7 +2818,9 @@ def extract_anchors(text: str, *, include_sentence_start_proper: bool = False) -
         tok = m.group(0)
         before = t_no_pct[m.start() - 1] if m.start() > 0 else " "
         after = t_no_pct[m.end()] if m.end() < len(t_no_pct) else " "
-        if before.isalpha() or after.isalpha() or before in ("-", "_") or after in ("-", "_"):
+        before_ascii_alpha = before.isascii() and before.isalpha()
+        after_ascii_alpha = after.isascii() and after.isalpha()
+        if before_ascii_alpha or after_ascii_alpha or before in ("-", "_") or after in ("-", "_"):
             if not (
                 after == "-"
                 and re.match(
@@ -2278,8 +2834,34 @@ def extract_anchors(text: str, *, include_sentence_start_proper: bool = False) -
             continue
         nums_set.add(tok)
 
-    total_wc = len(t_no_handle.split())
+    # Extract explicit clock times (e.g. '9am', '1pm', '10:30am') which _ANCHOR_NUMBER_RE skips due to trailing alpha
+    for tm in re.finditer(r"\b(\d{1,2}(?::\d{2})?\s*(?:am|pm))\b", t_no_pct, re.IGNORECASE):
+        nums_set.add(re.sub(r"\s+", "", tm.group(1).lower()))
+
+    total_wc = effective_word_count(t_no_handle)
+    de_mode = is_likely_german(t_no_handle)
     ents: set[str] = set()
+    # Extract weekday anchors so 'Monday 9am kickoff' / 'Thursday 1pm PT' are never silently dropped
+    for dm in re.finditer(r"\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b", t_no_handle):
+        ents.add(dm.group(1))
+    # Extract email greeting & sign-off personal names (e.g. 'Hi Sarah,' / 'Best,\nJordan') for both source & candidate
+    # so swapping 'Best,\nJordan' -> 'Best,\nKyle' is caught as both missing anchor AND hallucinated entity!
+    for sm in re.finditer(
+        r"(?:^|\n)\s*(?:hi|hey|hello|dear)\s+([A-Z][a-z]{1,24})\b",
+        t_no_handle,
+        re.IGNORECASE,
+    ):
+        nm = sm.group(1)
+        if nm[0].isupper() and nm.lower() not in _ANCHOR_STOP_ENTS and nm.lower() not in {"there", "all", "team", "everyone", "folks"}:
+            ents.add(nm)
+    for sm in re.finditer(
+        r"(?:^|\n)\s*(?:best|thanks|regards|cheers|sincerely|warmly|talk\s+soon|all\s+the\s+best),?\s*\n+\s*([A-Z][a-z]{1,24})\b",
+        t_no_handle,
+        re.IGNORECASE,
+    ):
+        nm = sm.group(1)
+        if nm[0].isupper() and nm.lower() not in _ANCHOR_STOP_ENTS:
+            ents.add(nm)
     for m in _ANCHOR_ENTITY_RE.finditer(t_no_handle):
         w = m.group(1).rstrip(".,;:!?")
         wl = w.lower()
@@ -2308,7 +2890,11 @@ def extract_anchors(text: str, *, include_sentence_start_proper: bool = False) -
             and wl not in _COMMON_SENTENCE_STARTERS
             and not wl.endswith(("ing", "ed", "ly", "s"))
         )
-        if (not at_start) or is_special or is_short_proper:
+        if de_mode:
+            # In German all nouns are capitalized; only treat acronyms/CamelCase/codes/known brands as proper-noun anchors.
+            if is_special:
+                ents.add(w)
+        elif (not at_start) or is_special or is_short_proper:
             ents.add(w)
 
     phrases = _extract_short_key_phrases(t_no_handle)
@@ -2392,13 +2978,234 @@ def _anchor_number_in_text(num_tok: str, cand_text: str) -> bool:
                     return True
         except ValueError:
             pass
-    spelled = {
-        "2": "two", "3": "three", "4": "four", "5": "five",
-        "6": "six", "7": "seven", "8": "eight", "9": "nine", "10": "ten",
+    spelled_map: dict[str, tuple[str, ...]] = {
+        "0": ("zero", "zéro", "cero", "null", "minuit", "midnight", "medianoche", "mitternacht", "meia-noite", "mezzanotte"),
+        "00": ("zero", "zéro", "cero", "null", "minuit", "midnight", "medianoche", "mitternacht", "meia-noite", "mezzanotte"),
+        "1": ("one", "un", "une", "uno", "una", "eins", "ein", "eine", "um", "uma", "premier", "première"),
+        "2": ("two", "deux", "dos", "zwei", "dois", "duas", "due", "deuxième", "second", "seconde"),
+        "3": ("three", "trois", "tres", "drei", "três", "tre", "troisième"),
+        "4": ("four", "quatre", "cuatro", "vier", "quatro", "quattro"),
+        "5": ("five", "cinq", "cinco", "fünf", "cinque"),
+        "6": ("six", "seis", "sechs", "sei"),
+        "7": ("seven", "sept", "siete", "sieben", "sete", "sette"),
+        "8": ("eight", "huit", "ocho", "acht", "oito", "otto"),
+        "9": ("nine", "neuf", "nueve", "neun", "nove"),
+        "10": ("ten", "dix", "diez", "zehn", "dez", "dieci"),
+        "11": ("eleven", "onze", "once", "elf", "undici"),
+        "12": ("twelve", "douze", "doce", "zwölf", "doze", "dodici", "midi", "noon", "midnight", "mediodía", "mittag", "meio-dia", "mezzogiorno"),
+        "13": ("thirteen", "treize", "trece", "dreizehn", "treze", "tredici"),
+        "14": ("fourteen", "quatorze", "catorce", "vierzehn", "quattordici"),
+        "15": ("fifteen", "quinze", "quince", "fünfzehn", "quindici"),
+        "16": ("sixteen", "seize", "dieciséis", "dieciseis", "sechzehn", "dezesseis", "dezasseis", "sedici"),
+        "17": ("seventeen", "dix-sept", "dix sept", "diecisiete", "siebzehn", "dezessete", "dezassete", "diciassette"),
+        "18": ("eighteen", "dix-huit", "dix huit", "dieciocho", "achtzehn", "dezoito", "diciotto"),
+        "19": ("nineteen", "dix-neuf", "dix neuf", "diecinueve", "neunzehn", "dezenove", "dezanove", "diciannove"),
+        "20": ("twenty", "vingt", "veinte", "zwanzig", "vinte", "venti"),
+        "21": ("twenty-one", "twenty one", "vingt-et-un", "vingt et un", "vingt-et-une", "vingt et une", "veintiuno", "veintiún", "veintiun", "einundzwanzig", "vinte e um", "vinte e uma", "ventuno"),
+        "22": ("twenty-two", "twenty two", "vingt-deux", "vingt deux", "veintidós", "veintidos", "zweiundzwanzig", "vinte e dois", "vinte e duas", "ventidue"),
+        "23": ("twenty-three", "twenty three", "vingt-trois", "vingt trois", "veintitrés", "veintitres", "dreiundzwanzig", "vinte e três", "vinte e tres", "ventitré", "ventitre", "minuit", "medianoche", "mitternacht"),
+        "24": ("twenty-four", "twenty four", "vingt-quatre", "vingt quatre", "veinticuatro", "vierundzwanzig", "vinte e quatro", "ventiquattro", "minuit", "midnight", "medianoche", "mitternacht"),
+        "25": ("twenty-five", "twenty five", "vingt-cinq", "vingt cinq", "veinticinco", "fünfundzwanzig", "vinte e cinco", "venticinque"),
+        "30": ("thirty", "trente", "treinta", "dreißig", "dreissig", "trinta", "trenta"),
+        "40": ("forty", "quarante", "cuarenta", "vierzig", "quarenta", "quaranta"),
+        "45": ("forty-five", "forty five", "quarante-cinq", "quarante cinq", "cuarenta y cinco", "fünfundvierzig", "quarenta e cinco", "quarantacinque"),
+        "50": ("fifty", "cinquante", "cincuenta", "fünfzig", "cinquenta", "cinquanta"),
+        "60": ("sixty", "soixante", "sesenta", "sechzig", "sessenta", "sessanta"),
+        "100": ("hundred", "cent", "cien", "ciento", "hundert", "cem", "cento"),
+        "1000": ("thousand", "mille", "mil", "tausend"),
     }
-    if d in spelled and re.search(rf"\b{spelled[d]}\b", cand_low):
-        return True
+    if d in spelled_map:
+        for word_alt in spelled_map[d]:
+            if re.search(rf"\b{re.escape(word_alt)}\b", cand_low):
+                return True
+    # Dynamic European compound numbers 21-69 (FR, ES, DE, PT, IT) + basic CJK numerals
+    if d and d.isdigit():
+        iv = int(d)
+        if 21 <= iv <= 69 and (iv % 10 != 0):
+            ten, one = iv // 10, iv % 10
+            tens_fr = {2: "vingt", 3: "trente", 4: "quarante", 5: "cinquante", 6: "soixante"}
+            ones_fr = {1: "et un", 2: "deux", 3: "trois", 4: "quatre", 5: "cinq", 6: "six", 7: "sept", 8: "huit", 9: "neuf"}
+            t_fr, o_fr = tens_fr.get(ten), ones_fr.get(one)
+            if t_fr and o_fr:
+                o_pat = re.escape(o_fr).replace(r"\ ", r"[\s-]+")
+                if re.search(rf"\b{t_fr}[\s-]+{o_pat}\b", cand_low):
+                    return True
+            tens_de = {2: "zwanzig", 3: "dreißig", 4: "vierzig", 5: "fünfzig", 6: "sechzig"}
+            ones_de = {1: "ein", 2: "zwei", 3: "drei", 4: "vier", 5: "fünf", 6: "sechs", 7: "sieben", 8: "acht", 9: "neun"}
+            t_de, o_de = tens_de.get(ten), ones_de.get(one)
+            if t_de and o_de and re.search(rf"\b{o_de}und{t_de}\b", cand_low):
+                return True
+            tens_es = {3: "treinta", 4: "cuarenta", 5: "cincuenta", 6: "sesenta"}
+            ones_es = {1: "uno", 2: "dos", 3: "tres", 4: "cuatro", 5: "cinco", 6: "seis", 7: "siete", 8: "ocho", 9: "nueve"}
+            t_es, o_es = tens_es.get(ten), ones_es.get(one)
+            if t_es and o_es and re.search(rf"\b{t_es}\s+y\s+{o_es}\b", cand_low):
+                return True
+            tens_pt = {2: "vinte", 3: "trinta", 4: "quarenta", 5: "cinquenta", 6: "sessenta"}
+            ones_pt = {1: "um", 2: "dois", 3: "três", 4: "quatro", 5: "cinco", 6: "seis", 7: "sete", 8: "oito", 9: "nove"}
+            t_pt, o_pt = tens_pt.get(ten), ones_pt.get(one)
+            if t_pt and o_pt and re.search(rf"\b{t_pt}\s+e\s+{o_pt}\b", cand_low):
+                return True
+            tens_it = {2: "vent", 3: "trent", 4: "quarant", 5: "cinquant", 6: "sessant"}
+            ones_it = {1: "uno", 2: "due", 3: "tre", 4: "quattro", 5: "cinque", 6: "sei", 7: "sette", 8: "otto", 9: "nove"}
+            t_it, o_it = tens_it.get(ten), ones_it.get(one)
+            if t_it and o_it:
+                vowel = "" if one in (1, 8) else ("i" if ten == 2 else "a")
+                if re.search(rf"\b{t_it}{vowel}{o_it}\b", cand_low):
+                    return True
+        if is_cjk_heavy(cand_text) and 0 <= iv <= 99:
+            cjk_d = "〇一二三四五六七八九"
+            if iv < 10:
+                cjk_alts = (cjk_d[iv], "零") if iv == 0 else (cjk_d[iv],)
+            elif iv == 10:
+                cjk_alts = ("十",)
+            elif iv < 20:
+                cjk_alts = (f"十{cjk_d[iv % 10]}",)
+            else:
+                cjk_alts = (f"{cjk_d[iv // 10]}十{'' if iv % 10 == 0 else cjk_d[iv % 10]}",)
+            if any(alt in cand_text for alt in cjk_alts):
+                return True
     return False
+
+
+_BULLET_COV_STOPWORDS = frozenset({
+    # English
+    "the", "and", "for", "with", "that", "this", "from", "into", "about", "your", "their",
+    "have", "been", "were", "will", "would", "could", "should", "they", "them", "when",
+    "where", "which", "while", "then", "than", "also", "just", "very", "more", "most",
+    "some", "only", "even", "still", "over", "under", "after", "before", "through", "between",
+    "here", "there", "what", "does", "make", "made", "take", "took", "come", "came", "like",
+    # French / Spanish / German
+    "dans", "pour", "avec", "sans", "mais", "puis", "alors", "comme", "quand", "cette",
+    "sont", "était", "être", "avoir", "faire", "fait", "tout", "tous", "toute", "toutes",
+    "elle", "elles", "nous", "vous", "leur", "leurs", "votre", "notre", "plus", "moins",
+    "très", "bien", "aussi", "donc", "entre", "vers", "chez", "sous", "après", "avant",
+    "depuis", "pendant", "encore", "déjà", "toujours", "jamais", "rien", "même", "autre",
+    "autres", "chaque", "quelque", "quelques", "para", "como", "pero", "sobre", "entre",
+    "cuando", "porque", "todo", "esta", "este", "nicht", "auch", "noch", "aber", "oder",
+    "nach", "über", "unter", "durch", "wird", "werden", "sind", "sein", "haben", "kann",
+})
+
+
+def detect_dropped_bullets(source_text: str, candidate_text: str) -> list[int]:
+    """Return 0-based indices of multi-line source bullets completely absent from candidate_text.
+
+    Catches silent drops of lowercase narrative/factual bullets (e.g. bullet #4 or #5) that contain
+    no numeric/entity anchors and would otherwise pass with anchor_recall == 1.0.
+    """
+    src_lines_raw = [ln.strip() for ln in (source_text or "").splitlines() if ln.strip()]
+    # Only evaluate explicit multi-bullet / multi-line inputs (2..16 lines)
+    if len(src_lines_raw) < 2 or len(src_lines_raw) > 16:
+        return []
+    cand_low = (candidate_text or "").lower()
+    cand_words = re.findall(r"[^\W_]+", cand_low)
+    if not cand_words:
+        return list(range(len(src_lines_raw)))
+    cand_set = set(cand_words)
+    cand_prefixes = {w[:5] for w in cand_words if len(w) >= 6}
+    cand_nums = set(re.findall(r"\d+(?:[.,]\d+)*", cand_low))
+
+    # First pass: parse substantive bullets and collect cross-bullet token frequencies so shared
+    # scene nouns (e.g. 'Fenster', 'Küche' repeated in bullets #2 and #3) don't mask a dropped bullet.
+    parsed_bullets: list[dict[str, Any]] = []
+    tok_bullet_freq: dict[str, int] = {}
+    num_bullet_freq: dict[str, int] = {}
+    for idx, raw_ln in enumerate(src_lines_raw):
+        ln = re.sub(r"^\s*(?:[-*\u2022]|\d+[.)])\s*", "", raw_ln).strip()
+        if not ln:
+            continue
+        if _EMAIL_GREETING_RE.match(ln) or _EMAIL_SIGNOFF_RE.match(ln):
+            continue
+        ln_low = ln.lower()
+        nums = re.findall(r"\d+(?:[.,]\d+)*", ln_low)
+        if is_cjk_heavy(ln):
+            cjk_runs = _CJK_CONTENT_RUN_RE.findall(ln)
+            if len(cjk_runs) < 1 and not nums:
+                continue
+            parsed_bullets.append({"idx": idx, "cjk": True, "runs": cjk_runs, "nums": nums})
+            for r in set(cjk_runs):
+                tok_bullet_freq[r] = tok_bullet_freq.get(r, 0) + 1
+            for n in set(nums):
+                num_bullet_freq[n] = num_bullet_freq.get(n, 0) + 1
+            continue
+        toks = re.findall(r"[^\W_]+", ln_low)
+        if len(toks) < 4:
+            continue
+        content = [
+            t for t in toks
+            if (len(t) >= 4 or (len(t) >= 3 and t.upper() in ln))
+            and not t.isdigit()
+            and t not in _BULLET_COV_STOPWORDS
+        ]
+        if len(content) < 2 and not nums:
+            continue
+        parsed_bullets.append({"idx": idx, "cjk": False, "content": content, "nums": nums})
+        for t in set(content):
+            tok_bullet_freq[t] = tok_bullet_freq.get(t, 0) + 1
+        for n in set(nums):
+            num_bullet_freq[n] = num_bullet_freq.get(n, 0) + 1
+
+    if len(parsed_bullets) < 2:
+        return []
+
+    dropped: list[int] = []
+    for item in parsed_bullets:
+        idx = item["idx"]
+        nums = item["nums"]
+        uniq_nums = [n for n in nums if num_bullet_freq.get(n, 0) == 1]
+        if item["cjk"]:
+            runs = item["runs"]
+            uniq_runs = [r for r in runs if tok_bullet_freq.get(r, 0) == 1]
+            check_runs = uniq_runs if len(uniq_runs) >= 1 else runs
+            check_nums = uniq_nums if uniq_nums else nums
+            num_hit = any((n in cand_nums) or _anchor_number_in_text(n, candidate_text) for n in check_nums)
+            cjk_hit = any(
+                (r in (candidate_text or "")) or (len(r) >= 3 and r[:2] in (candidate_text or ""))
+                for r in check_runs
+            )
+            if (not num_hit) and (not cjk_hit):
+                dropped.append(idx)
+            continue
+
+        content = item["content"]
+        uniq_content = [t for t in content if tok_bullet_freq.get(t, 0) == 1]
+        check_content = uniq_content if len(uniq_content) >= 2 else content
+        check_nums = uniq_nums if uniq_nums else nums
+        num_hit = any((n in cand_nums) or _anchor_number_in_text(n, candidate_text) for n in check_nums)
+        exact_hits = 0
+        prefix_hits = 0
+        for tok in check_content:
+            if tok in cand_set:
+                exact_hits += 1
+            elif len(tok) >= 6 and tok[:5] in cand_prefixes:
+                prefix_hits += 1
+        covered = num_hit or (exact_hits >= 1) or (prefix_hits >= (2 if len(check_content) >= 4 else 1))
+        if not covered:
+            dropped.append(idx)
+
+    return dropped
+
+
+_FR_SECOND_PERSON_RE = re.compile(r"\b(?:tu|toi|ton|ta|tes)\b|\bt['\u2019](?=[aeiouhéèêëàâîïôöùûü])", re.IGNORECASE)
+_FR_FIRST_PERSON_RE = re.compile(r"\b(?:je|moi|mon|ma|mes)\b|\bj['\u2019](?=[aeiouhéèêëàâîïôöùûü])", re.IGNORECASE)
+
+
+def detect_french_pov_flip(source_text: str, candidate_text: str) -> str | None:
+    """Detect unsolicited tu <-> je POV flips on French prose (ignoring text inside quotes)."""
+    if not is_likely_non_english(source_text or ""):
+        return None
+    # Strip quoted dialogue/lyrics before checking narrator POV
+    strip_q = lambda s: re.sub(r'["\u00ab\u201c][^"\u00bb\u201d]{1,240}["\u00bb\u201d]', " ", s or "")
+    src_plain = strip_q(source_text)
+    cand_plain = strip_q(candidate_text)
+    src_tu = len(_FR_SECOND_PERSON_RE.findall(src_plain))
+    src_je = len(_FR_FIRST_PERSON_RE.findall(src_plain))
+    cand_tu = len(_FR_SECOND_PERSON_RE.findall(cand_plain))
+    cand_je = len(_FR_FIRST_PERSON_RE.findall(cand_plain))
+    if src_tu >= 1 and src_je == 0 and cand_je >= 1:
+        return "tu_to_je"
+    if src_je >= 1 and src_tu == 0 and cand_tu >= 1:
+        return "je_to_tu"
+    return None
 
 
 def _anchor_entity_in_text(ent: str, cand_text: str) -> bool:
@@ -2416,11 +3223,20 @@ def _anchor_entity_in_text(ent: str, cand_text: str) -> bool:
 
 
 def non_anchor_4gram_copy_ratio(source_text: str, candidate_text: str) -> float:
-    """Compute 4-gram surface copy overlap after masking URLs & @handles so anchor copies aren't penalized."""
+    """Compute 4-gram surface copy overlap after masking URLs & @handles (char 4-grams for CJK)."""
     clean_x = re.sub(r"https?://\S+|@\w+", " ", (source_text or "").lower())
     clean_y = re.sub(r"https?://\S+|@\w+", " ", (candidate_text or "").lower())
-    wx = re.findall(r"[a-z]+", clean_x)
-    wy = re.findall(r"[a-z]+", clean_y)
+    if is_cjk_heavy(clean_x) or is_cjk_heavy(clean_y):
+        cx = re.sub(r"[\s\W_]+", "", clean_x)
+        cy = re.sub(r"[\s\W_]+", "", clean_y)
+        if len(cy) < 4 or len(cx) < 4:
+            return 0.0
+        sx_c = {cx[i : i + 4] for i in range(len(cx) - 3)}
+        sy_c = [cy[i : i + 4] for i in range(len(cy) - 3)]
+        hits_c = sum(1 for g in sy_c if g in sx_c)
+        return round(hits_c / max(len(sy_c), 1), 4)
+    wx = re.findall(r"[^\W\d_]+", clean_x)
+    wy = re.findall(r"[^\W\d_]+", clean_y)
     if len(wy) < 4 or len(wx) < 4:
         return 0.0
     sx = {tuple(wx[i : i + 4]) for i in range(len(wx) - 3)}
@@ -2429,12 +3245,549 @@ def non_anchor_4gram_copy_ratio(source_text: str, candidate_text: str) -> float:
     return round(hits / max(len(sy), 1), 4)
 
 
+_SPELLED_SMALL_NUMS: dict[str, float] = {
+    "one": 1.0,
+    "two": 2.0,
+    "three": 3.0,
+    "four": 4.0,
+    "five": 5.0,
+    "six": 6.0,
+    "seven": 7.0,
+    "eight": 8.0,
+    "nine": 9.0,
+    "ten": 10.0,
+    "eleven": 11.0,
+    "twelve": 12.0,
+    "once": 1.0,
+    "twice": 2.0,
+    "a": 1.0,
+    "an": 1.0,
+}
+
+_TIME_UNIT_CANON: dict[str, str] = {
+    "ms": "ms",
+    "msec": "ms",
+    "msecs": "ms",
+    "millisecond": "ms",
+    "milliseconds": "ms",
+    "s": "second",
+    "sec": "second",
+    "secs": "second",
+    "second": "second",
+    "seconds": "second",
+    "min": "minute",
+    "mins": "minute",
+    "minute": "minute",
+    "minutes": "minute",
+    "h": "hour",
+    "hr": "hour",
+    "hrs": "hour",
+    "hour": "hour",
+    "hours": "hour",
+    "d": "day",
+    "day": "day",
+    "days": "day",
+    "wk": "week",
+    "wks": "week",
+    "week": "week",
+    "weeks": "week",
+    "mo": "month",
+    "mos": "month",
+    "month": "month",
+    "months": "month",
+    "yr": "year",
+    "yrs": "year",
+    "year": "year",
+    "years": "year",
+}
+
+_DATA_UNIT_CANON: dict[str, str] = {
+    "kb": "kb",
+    "kilobyte": "kb",
+    "kilobytes": "kb",
+    "mb": "mb",
+    "megabyte": "mb",
+    "megabytes": "mb",
+    "gb": "gb",
+    "gigabyte": "gb",
+    "gigabytes": "gb",
+    "tb": "tb",
+    "terabyte": "tb",
+    "terabytes": "tb",
+}
+
+_TIME_TO_SECONDS: dict[str, float] = {
+    "ms": 0.001,
+    "second": 1.0,
+    "minute": 60.0,
+    "hour": 3600.0,
+    "day": 86400.0,
+    "week": 604800.0,
+    "month": 2592000.0,  # 30 days
+    "year": 31536000.0,  # 365 days
+}
+
+_DATA_TO_KB_BIN: dict[str, float] = {"kb": 1.0, "mb": 1024.0, "gb": 1024.0 ** 2, "tb": 1024.0 ** 3}
+_DATA_TO_KB_DEC: dict[str, float] = {"kb": 1.0, "mb": 1000.0, "gb": 1000.0 ** 2, "tb": 1000.0 ** 3}
+
+_INLINE_QUOTE_RE = re.compile(r'(?:["\u201c]([^"\u201d\n]{3,400})["\u201d]|\u00ab([^\u00bb\n]{3,400})\u00bb|\u300c([^\u300d\n]{4,400})\u300d)')
+
+_NUM_WORD_PAT = r"(?:\d+(?:,\d{3})*(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|once|twice)"
+_PERIOD_WORD_PAT = r"(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|wks?|months?|mos?|years?|yrs?)"
+_RATE_NOUN_STOP: set[str] = {
+    "per", "a", "an", "the", "of", "in", "on", "at", "to", "for", "by", "with", "about", "around",
+    "roughly", "nearly", "almost", "every", "each", "and", "or", "is", "are", "was", "were",
+}
+
+# 1. Explicit numeric/spelled rate: "one a minute", "about one a second", "twice a week",
+#    "60 requests per minute", "a point per minute", "$1,500/mo", "10/sec"
+_RATE_WITH_NUM_RE = re.compile(
+    rf"(?:(?<!\w)\$|\b)(?P<num>{_NUM_WORD_PAT}|a|an)"
+    rf"(?:\s+(?P<noun>[a-z][a-z0-9_-]{{1,24}}))?"
+    rf"(?:\s+(?P<prep_w>per|a|an)\s+|\s*(?P<prep_s>/)\s*)"
+    rf"(?P<unit>{_PERIOD_WORD_PAT})\b",
+    re.IGNORECASE,
+)
+
+# 2. Implicit noun + "per <period>" rate (e.g. "points per minute", "requests per second")
+_RATE_PER_ONLY_RE = re.compile(
+    rf"\b(?:(?P<noun>[a-z][a-z0-9_-]{{1,24}})\s+)?per\s+(?P<unit>{_PERIOD_WORD_PAT})\b",
+    re.IGNORECASE,
+)
+
+# 3. "every <period>" rate (e.g. "every minute", "every second")
+_RATE_EVERY_RE = re.compile(
+    rf"\bevery\s+(?P<unit>{_PERIOD_WORD_PAT})\b",
+    re.IGNORECASE,
+)
+
+# 4. Explicit duration: "60 seconds", "4.2ms", "4.2 ms", "30-day", "five minutes" (excludes bare "a"/"an")
+_DURATION_RE = re.compile(
+    rf"\b(?:(?P<num_d>\d+(?:,\d{{3}})*(?:\.\d+)?)(?:\s*|-)|(?P<num_w>one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?:\s+|-))"
+    rf"(?P<unit>ms|msecs?|milliseconds?|seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?)\b",
+    re.IGNORECASE,
+)
+
+# 5. Explicit data size: "16 GB", "512mb", "4.2 TB"
+_DATA_SIZE_RE = re.compile(
+    rf"\b(?:(?P<num_d>\d+(?:,\d{{3}})*(?:\.\d+)?)\s*|(?P<num_w>one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+)"
+    rf"(?P<unit>kb|mb|gb|tb|kilobytes?|megabytes?|gigabytes?|terabytes?)\b",
+    re.IGNORECASE,
+)
+
+_ORDINAL_SECOND_AFTER_STOP: set[str] = {
+    "and", "or", "but", "to", "in", "on", "at", "for", "from", "of", "with", "by", "as",
+    "is", "was", "are", "were", "that", "which", "when", "while", "if", "then", "so",
+    "than", "before", "after", "until", "during", "across", "per", "under", "over", "each",
+}
+
+
+def _parse_rate_num(tok: str | None) -> float | None:
+    if not tok:
+        return None
+    tl = tok.strip().lower().replace(",", "")
+    if tl in _SPELLED_SMALL_NUMS:
+        return _SPELLED_SMALL_NUMS[tl]
+    try:
+        return float(tl)
+    except ValueError:
+        return None
+
+
+def _norm_quote_str(s: str) -> str:
+    t = (
+        (s or "")
+        .replace("\u201c", '"')
+        .replace("\u201d", '"')
+        .replace("\u2018", "'")
+        .replace("\u2019", "'")
+        .replace("\u00ab", '"')
+        .replace("\u00bb", '"')
+        .replace("\u300c", '"')
+        .replace("\u300d", '"')
+    )
+    return re.sub(r"\s+", " ", t).strip().lower()
+
+
+def detect_invented_quotes(
+    source_text: str,
+    candidate_text: str,
+    *,
+    glossary: dict[str, str] | list[str] | str | None = None,
+) -> list[str]:
+    """Detect inline quoted spans ('"..."', '“...”', '«...»', '「...」', >=3 word-eq) absent from source/glossary."""
+    cand = candidate_text or ""
+    if not cand or not any(ch in cand for ch in ('"', "\u201c", "\u00ab", "\u300c")):
+        return []
+    gloss_txt = format_glossary_block(glossary) if glossary else ""
+    ref_raw = f"{source_text or ''}\n{gloss_txt}" if gloss_txt else (source_text or "")
+    ref_norm = _norm_quote_str(ref_raw)
+
+    invented: list[str] = []
+    seen: set[str] = set()
+    for m in _INLINE_QUOTE_RE.finditer(cand):
+        span = (m.group(1) or m.group(2) or m.group(3) or "").strip()
+        if effective_word_count(span) < 3:
+            continue
+        norm_span = _norm_quote_str(span)
+        if not norm_span:
+            continue
+        # Allow trailing sentence punctuation inside quotes when the inner words match verbatim
+        stripped_punct = norm_span.rstrip(".,;:!?。！？")
+        if norm_span in ref_norm:
+            continue
+        if effective_word_count(stripped_punct) >= 3 and stripped_punct in ref_norm:
+            continue
+        if norm_span not in seen:
+            seen.add(norm_span)
+            invented.append(span)
+    return invented
+
+
+def extract_rate_unit_anchors(text: str) -> list[dict[str, Any]]:
+    """Extract number+unit/rate anchors (digits + spelled-out small numbers) across time rates, durations, and data sizes."""
+    t = text or ""
+    if not t.strip():
+        return []
+    # Mask URLs so path segments like '/v1/kb' or '/2s' never create false unit anchors
+    t_clean = _ANCHOR_URL_RE.sub(" ", t)
+    anchors: list[dict[str, Any]] = []
+    occupied: list[tuple[int, int]] = []
+
+    def _overlaps(s: int, e: int) -> bool:
+        return any(not (e <= os_ or s >= oe_) for os_, oe_ in occupied)
+
+    # 1. Explicit number + rate period
+    for m in _RATE_WITH_NUM_RE.finditer(t_clean):
+        num_raw = (m.group("num") or "").strip().lower()
+        noun_raw = (m.group("noun") or "").strip().lower()
+        prep_raw = (m.group("prep_w") or m.group("prep_s") or "").strip().lower()
+        unit_raw = (m.group("unit") or "").strip().lower()
+        unit = _TIME_UNIT_CANON.get(unit_raw)
+        if not unit:
+            continue
+        # Require a real rate noun when leading token is "a"/"an" (e.g. "a point per minute", "an event a second")
+        if num_raw in ("a", "an"):
+            if not noun_raw or noun_raw in _RATE_NOUN_STOP:
+                continue
+        if noun_raw in _RATE_NOUN_STOP:
+            continue
+        # Avoid ordinal false positive like "a second look" when prep is "a"/"an" and unit is "second"
+        if prep_raw in ("a", "an") and unit == "second":
+            after = t_clean[m.end() : m.end() + 24]
+            after_m = re.match(r"^\s+([a-z][a-z0-9_-]*)", after)
+            if after_m and after_m.group(1).lower() not in _ORDINAL_SECOND_AFTER_STOP:
+                continue
+        val = _parse_rate_num(num_raw)
+        anchors.append({
+            "value": val,
+            "unit": unit,
+            "kind": "rate",
+            "family": "time",
+            "noun": noun_raw or None,
+            "raw": m.group(0).strip(),
+        })
+        occupied.append(m.span())
+
+    # 2. Implicit "<noun> per <period>" (e.g., "points per minute", "requests per hour")
+    for m in _RATE_PER_ONLY_RE.finditer(t_clean):
+        if _overlaps(*m.span()):
+            continue
+        noun_raw = (m.group("noun") or "").strip().lower()
+        if noun_raw in _RATE_NOUN_STOP:
+            noun_raw = ""
+        unit = _TIME_UNIT_CANON.get((m.group("unit") or "").strip().lower())
+        if not unit:
+            continue
+        anchors.append({
+            "value": None,
+            "unit": unit,
+            "kind": "rate",
+            "family": "time",
+            "noun": noun_raw or None,
+            "raw": m.group(0).strip(),
+        })
+        occupied.append(m.span())
+
+    # 3. "every <period>" (implicit 1 per period)
+    for m in _RATE_EVERY_RE.finditer(t_clean):
+        if _overlaps(*m.span()):
+            continue
+        unit = _TIME_UNIT_CANON.get((m.group("unit") or "").strip().lower())
+        if not unit:
+            continue
+        anchors.append({
+            "value": 1.0,
+            "unit": unit,
+            "kind": "rate",
+            "family": "time",
+            "noun": None,
+            "raw": m.group(0).strip(),
+        })
+        occupied.append(m.span())
+
+    # 4. Explicit duration ("60 seconds", "4.2ms", "4.2 ms", "30-day", "five minutes")
+    for m in _DURATION_RE.finditer(t_clean):
+        if _overlaps(*m.span()):
+            continue
+        num_raw = (m.group("num_d") or m.group("num_w") or "").strip().lower()
+        unit = _TIME_UNIT_CANON.get((m.group("unit") or "").strip().lower())
+        if not unit:
+            continue
+        val = _parse_rate_num(num_raw)
+        if val is None:
+            continue
+        anchors.append({
+            "value": val,
+            "unit": unit,
+            "kind": "time_duration",
+            "family": "time",
+            "noun": None,
+            "raw": m.group(0).strip(),
+        })
+        occupied.append(m.span())
+
+    # 5. Data size ("16 GB", "512 MB", "4.2 TB")
+    for m in _DATA_SIZE_RE.finditer(t_clean):
+        if _overlaps(*m.span()):
+            continue
+        num_raw = (m.group("num_d") or m.group("num_w") or "").strip().lower()
+        unit = _DATA_UNIT_CANON.get((m.group("unit") or "").strip().lower())
+        if not unit:
+            continue
+        val = _parse_rate_num(num_raw)
+        if val is None:
+            continue
+        anchors.append({
+            "value": val,
+            "unit": unit,
+            "kind": "data_size",
+            "family": "data",
+            "noun": None,
+            "raw": m.group(0).strip(),
+        })
+        occupied.append(m.span())
+
+    return anchors
+
+
+def _rate_anchors_equivalent(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """Return True if two extracted rate/unit anchors represent the same physical quantity or rate."""
+    if a["family"] != b["family"]:
+        return False
+    av, bv = a["value"], b["value"]
+    au, bu = a["unit"], b["unit"]
+    if au == bu:
+        if av is None or bv is None:
+            return True
+        return abs(av - bv) <= 1e-6 * max(1.0, abs(av), abs(bv))
+    if av is None or bv is None:
+        return False
+    if a["family"] == "time":
+        sa = _TIME_TO_SECONDS.get(au)
+        sb = _TIME_TO_SECONDS.get(bu)
+        if not (sa and sb):
+            return False
+        if a["kind"] == "rate" and b["kind"] == "rate":
+            # Rate equivalence: 60 per minute == 1 per second (av / sa == bv / sb)
+            ra = av / sa
+            rb = bv / sb
+            return abs(ra - rb) <= 0.03 * max(ra, rb, 1e-9)
+        if a["kind"] == "time_duration" and b["kind"] == "time_duration":
+            # Duration equivalence: 60 seconds == 1 minute, 1000 ms == 1 second
+            da = av * sa
+            db = bv * sb
+            return abs(da - db) <= 0.03 * max(da, db, 1e-9)
+        return False
+    if a["family"] == "data":
+        for tbl in (_DATA_TO_KB_BIN, _DATA_TO_KB_DEC):
+            ka = tbl.get(au)
+            kb = tbl.get(bu)
+            if ka and kb:
+                da = av * ka
+                db = bv * kb
+                if abs(da - db) <= 0.03 * max(da, db, 1e-9):
+                    return True
+    return False
+
+
+def detect_rate_unit_mismatch(
+    source_text: str,
+    candidate_text: str,
+    *,
+    glossary: dict[str, str] | list[str] | str | None = None,
+) -> list[dict[str, Any]]:
+    """Detect concrete unit/time-period swaps (e.g. 'one a minute' -> 'one a second', 'points per minute' -> 'points per hour')."""
+    gloss_txt = format_glossary_block(glossary) if glossary else ""
+    allowed_src = f"{source_text or ''}\n{gloss_txt}" if gloss_txt else (source_text or "")
+    src_anchors = extract_rate_unit_anchors(allowed_src)
+    if not src_anchors:
+        return []
+    cand_anchors = extract_rate_unit_anchors(candidate_text or "")
+    if not cand_anchors:
+        return []
+
+    src_rate_units = {sa["unit"] for sa in src_anchors if sa["kind"] == "rate"}
+    cand_rate_units = {ca["unit"] for ca in cand_anchors if ca["kind"] == "rate"}
+
+    mismatches: list[dict[str, Any]] = []
+    seen_keys: set[tuple[str, str]] = set()
+    for ca in cand_anchors:
+        if any(_rate_anchors_equivalent(sa, ca) for sa in src_anchors):
+            continue
+        matched_conflict: dict[str, Any] | None = None
+        for sa in src_anchors:
+            if sa["family"] != ca["family"] or sa["unit"] == ca["unit"]:
+                continue
+            # Case A: Same numeric value in same physical family with swapped unit (e.g. 1/min -> 1/sec, 4.2ms -> 4.2s, 16GB -> 16MB)
+            if (
+                sa["value"] is not None
+                and ca["value"] is not None
+                and abs(sa["value"] - ca["value"]) <= 1e-6 * max(1.0, abs(sa["value"]))
+            ):
+                matched_conflict = sa
+                break
+            # Case B: Both are rate expressions and candidate swapped the rate period to one absent from source
+            if sa["kind"] == "rate" and ca["kind"] == "rate" and ca["unit"] not in src_rate_units:
+                same_none_val = (sa["value"] is None and ca["value"] is None)
+                same_noun = bool(sa.get("noun") and ca.get("noun") and sa["noun"] == ca["noun"])
+                src_unit_dropped = sa["unit"] not in cand_rate_units
+                if same_none_val or same_noun or src_unit_dropped:
+                    matched_conflict = sa
+                    break
+        if matched_conflict is not None:
+            key = (matched_conflict["raw"].lower(), ca["raw"].lower())
+            if key not in seen_keys:
+                seen_keys.add(key)
+                mismatches.append({
+                    "source": matched_conflict["raw"],
+                    "candidate": ca["raw"],
+                    "source_unit": matched_conflict["unit"],
+                    "candidate_unit": ca["unit"],
+                })
+    return mismatches
+
+
+def _is_url_span(span: str) -> bool:
+    s = span.strip()
+    if not s or " " in s:
+        return False
+    if re.match(r"^https?://", s, re.IGNORECASE):
+        return True
+    return bool(_ANCHOR_BARE_DOMAIN_RE.fullmatch(s))
+
+
+def _find_missing_protected_spans(
+    protected_spans: list[str] | None,
+    candidate_text: str,
+) -> list[str]:
+    """Check each non-empty protected span verbatim (exact match, or case-insensitive fallback ONLY for URLs without www.)."""
+    if not protected_spans:
+        return []
+    cand = candidate_text or ""
+    cand_no_www_low = re.sub(r"\bwww\.", "", cand, flags=re.IGNORECASE).lower()
+    missing: list[str] = []
+    seen: set[str] = set()
+    for raw in protected_spans:
+        sp = str(raw or "").strip()
+        if not sp or sp in seen:
+            continue
+        seen.add(sp)
+        if sp in cand:
+            continue
+        if _is_url_span(sp):
+            sp_no_www_low = re.sub(r"\bwww\.", "", sp, flags=re.IGNORECASE).lower()
+            if sp_no_www_low in cand_no_www_low:
+                continue
+        missing.append(sp)
+    return missing
+
+
+_REFERENCE_NO_ANECDOTE_FMTS: set[str] = {
+    "reference", "docs", "documentation", "guide", "technical", "reference_doc",
+}
+
+_FP_SINGULAR_RE = re.compile(
+    r"(?:(?<!\bType\s)(?<!\bPhase\s)(?<!\bPart\s)(?<!\bSection\s)\bI\b|\b[Ii](?:'m|\u2019m|'ve|\u2019ve|'d|\u2019d|'ll|\u2019ll)\b|\b(?:[Mm]y|[Mm]yself|[Mm]e)\b)"
+)
+_FP_PLURAL_RE = re.compile(
+    r"\b(?:we(?:'re|\u2019re|'ve|\u2019ve|'d|\u2019d|'ll|\u2019ll)?|our|ours|ourselves|us)\b",
+    re.IGNORECASE,
+)
+_SECOND_PERSON_RE = re.compile(
+    r"\b(?:you(?:'re|\u2019re|'ve|\u2019ve|'d|\u2019d|'ll|\u2019ll)?|your|yours|yourself|yourselves)\b",
+    re.IGNORECASE,
+)
+
+_ANECDOTE_CUE_RE = re.compile(
+    r"(?:"
+    r"\bi\s+(?:plugged\s+in|did\s+some\s+digging|noticed|tried|tested|ran\s+into|found\s+out|remember|recall|used\s+to|ended\s+up|figured\s+out|had\s+to\s+fix)"
+    r"|\bso\s+i\s+"
+    r"|\bi\s+think\s+it(?:'s|\u2019s|\s+is)\s+(?:fine|good|ok|okay|fair|worth)"
+    r"|\bback\s+when\s+i\b"
+    r"|\byears?\s+ago\s+i\b"
+    r"|\bmonths?\s+ago\s+i\b"
+    r"|\blast\s+(?:week|month|year)\s+i\b"
+    r"|\bapril\s+fools\b"
+    r"|\bmy\s+own\s+(?:api\s+key|setup|account|server|machine|laptop|project|experience)\b"
+    r"|\bin\s+my\s+(?:own\s+)?experience\b"
+    r"|\bpersonally,?\s+i\b"
+    r"|\bmyself\b"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def _count_first_person_singular(text: str) -> int:
+    return len(_FP_SINGULAR_RE.findall(text or ""))
+
+
+def _count_first_person_plural(text: str) -> int:
+    # Exclude uppercase 'US' (United States)
+    return sum(1 for m in _FP_PLURAL_RE.finditer(text or "") if m.group(0) != "US")
+
+
+def _count_second_person(text: str) -> int:
+    return len(_SECOND_PERSON_RE.findall(text or ""))
+
+
+def merge_forbidden_terms(*term_lists: list[str] | None) -> list[str]:
+    """Merge avoid / banned_strings / feedback-extracted forbidden terms preserving order without duplicates."""
+    merged: list[str] = []
+    seen: set[str] = set()
+    for lst in term_lists:
+        if not lst:
+            continue
+        for item in lst:
+            s = str(item or "").strip()
+            if not s:
+                continue
+            low = s.lower()
+            if low not in seen:
+                seen.add(low)
+                merged.append(s)
+    return merged
+
+
+def _matches_forbidden_term(term_low: str, cand_low: str) -> bool:
+    """Case-insensitive word-boundary match for single alphanumeric words; substring/whitespace-flexible match for phrases/symbols."""
+    if not term_low:
+        return False
+    if re.fullmatch(r"[^\W_]+", term_low):
+        return bool(re.search(rf"\b{re.escape(term_low)}\b", cand_low))
+    if term_low in cand_low:
+        return True
+    ws_pat = re.sub(r"\s+", r"\\s+", re.escape(term_low))
+    return bool(re.search(ws_pat, cand_low))
+
+
 def audit_faithfulness_1to1(
     source_text: str,
     candidate_text: str,
     *,
     glossary: dict[str, str] | list[str] | str | None = None,
     is_span_reroll: bool = False,
+    protected_spans: list[str] | None = None,
 ) -> dict[str, Any]:
     """Deterministic Cond D+ 1-to-1 Anchor Fact Recall, Zero-Hallucination & Anti-Copy Audit."""
     src_a = extract_anchors(source_text, include_sentence_start_proper=True)
@@ -2528,13 +3881,20 @@ def audit_faithfulness_1to1(
         if (dd in _TRIVIAL_SMALL_NUMS) and not has_unit:
             continue
         halluc_numbers.append(num)
+    # Catch unprompted '+' qualifier inflation on exact source numbers (e.g. '310' -> '310+')
+    for pm in re.finditer(r"(?<![A-Za-z0-9_])(\d+(?:,\d{3})*)\+", candidate_text or ""):
+        raw_plus = pm.group(0)
+        bare_d = pm.group(1).replace(",", "")
+        if bare_d in src_all_digits and raw_plus.replace(",", "") not in allowed_nocomma:
+            if raw_plus not in halluc_numbers:
+                halluc_numbers.append(raw_plus)
 
     halluc_entities: list[str] = []
     for brand in CORPUS_PRIOR_BRANDS:
         if re.search(rf"\b{re.escape(brand)}\b", cand_low) and not re.search(rf"\b{re.escape(brand)}\b", allowed_low):
             halluc_entities.append(f"brand:{brand}")
 
-    src_words_alnum = set(re.findall(r"[a-z0-9]+", allowed_low))
+    src_words_alnum = set(re.findall(r"[^\W_]+", allowed_low))
     src_stems = set(src_words_alnum) | {w[:-1] for w in src_words_alnum if len(w) >= 3 and w.endswith("s")}
     for ent in cand_a["entities"]:
         el = ent.lower()
@@ -2547,7 +3907,7 @@ def audit_faithfulness_1to1(
             continue
         if len(el_clean) >= 3 and el_clean.endswith("s") and el_clean[:-1] in src_stems:
             continue
-        parts = re.findall(r"[a-z0-9]+", el_clean)
+        parts = re.findall(r"[^\W_]+", el_clean)
         if parts and all((p in src_stems or (len(p) >= 3 and p.endswith("s") and p[:-1] in src_stems)) for p in parts):
             continue
         if any((p in src_stems or (len(p) >= 3 and p.endswith("s") and p[:-1] in src_stems)) and len(p) >= 4 for p in parts):
@@ -2584,20 +3944,44 @@ def audit_faithfulness_1to1(
     )
     n_halluc = len(hallucinated_tokens)
 
-    src_words = max(len((source_text or "").split()), 1)
-    cand_words = len((candidate_text or "").split())
+    src_words = max(effective_word_count(source_text), 1)
+    cand_words = effective_word_count(candidate_text)
     len_ratio = round(cand_words / src_words, 3)
     copy_4gram = non_anchor_4gram_copy_ratio(source_text, candidate_text)
+
+    invented_quotes = detect_invented_quotes(source_text, candidate_text, glossary=glossary)
+    rate_unit_mismatches = detect_rate_unit_mismatch(source_text, candidate_text, glossary=glossary)
+    missing_protected_spans = _find_missing_protected_spans(protected_spans, candidate_text)
+    dropped_bullets = [] if is_span_reroll else detect_dropped_bullets(source_text, candidate_text)
+    language_mismatch = bool(is_cjk_heavy(source_text) and not is_cjk_heavy(candidate_text))
 
     issues: list[str] = []
     if n_halluc > 0:
         issues.append("hallucinated_tokens")
+    if language_mismatch:
+        issues.append("language_mismatch")
+    if detect_availability_polarity_flip(source_text, candidate_text):
+        issues.append("polarity_flip")
+    if invented_quotes:
+        issues.append("invented_quote")
+    if rate_unit_mismatches:
+        issues.append("rate_unit_mismatch")
+    if missing_protected_spans:
+        issues.append("missing_protected_span")
+    if dropped_bullets:
+        issues.append("dropped_bullet")
     if (src_words >= 30 and len_ratio > 1.85) or (is_span_reroll and len_ratio > 1.85):
         issues.append("length_explosion")
     if anchor_recall < 0.75:
         issues.append("low_anchor_recall")
 
-    zero_halluc = (n_halluc == 0) and ("length_explosion" not in issues)
+    zero_halluc = (
+        (n_halluc == 0)
+        and ("length_explosion" not in issues)
+        and ("polarity_flip" not in issues)
+        and ("invented_quote" not in issues)
+        and ("rate_unit_mismatch" not in issues)
+    )
 
     return {
         "anchor_recall": round(anchor_recall, 4),
@@ -2605,6 +3989,10 @@ def audit_faithfulness_1to1(
         "issues": issues,
         "copy_4gram": copy_4gram,
         "missing_anchors": missing_anchors,
+        "dropped_bullets": dropped_bullets,
+        "missing_protected_spans": missing_protected_spans,
+        "invented_quotes": invented_quotes,
+        "rate_unit_mismatches": rate_unit_mismatches,
         "hallucinated_tokens": hallucinated_tokens,
         "len_ratio": len_ratio,
         "total_anchors": tot_anchors,
@@ -2641,12 +4029,16 @@ def audit_faithfulness_1to1(
 
 def _faithfulness_summary(fa: dict[str, Any]) -> dict[str, Any]:
     """Extract the compact API-facing faithfulness dict from a full audit."""
-    return {
+    out: dict[str, Any] = {
         "anchor_recall": fa["anchor_recall"],
         "zero_hallucination": fa["zero_hallucination"],
         "issues": list(fa.get("issues") or []),
         "copy_4gram": fa["copy_4gram"],
         "missing_anchors": fa["missing_anchors"],
+        "missing_urls": list(fa.get("missing_urls") or []),
+        "missing_protected_spans": list(fa.get("missing_protected_spans") or []),
+        "invented_quotes": list(fa.get("invented_quotes") or []),
+        "rate_unit_mismatches": list(fa.get("rate_unit_mismatches") or []),
         "hallucinated_tokens": fa["hallucinated_tokens"],
         "len_ratio": fa["len_ratio"],
         "total_anchors": fa["total_anchors"],
@@ -2654,7 +4046,17 @@ def _faithfulness_summary(fa: dict[str, Any]) -> dict[str, Any]:
         "n_hallucinations": fa["n_hallucinations"],
         "cand_words": fa["cand_words"],
         "src_words": fa["src_words"],
+        "dropped_bullets": list(fa.get("dropped_bullets") or []),
     }
+    if fa.get("unsupported_sentences"):
+        out["unsupported_sentences"] = list(fa["unsupported_sentences"])
+    if fa.get("drift_sentences"):
+        out["drift_sentences"] = list(fa["drift_sentences"])
+    if "sentence_audit" in fa and fa["sentence_audit"] is not None:
+        out["sentence_audit"] = list(fa["sentence_audit"])
+    if "strict_passed" in fa:
+        out["strict_passed"] = bool(fa["strict_passed"])
+    return out
 
 
 _DANGLING_END_WORDS: set[str] = {
@@ -2668,35 +4070,94 @@ _DANGLING_END_WORDS: set[str] = {
 }
 
 
+_POSITIVE_READY_RE = re.compile(
+    r"\b(?:(?:is|are)\s+(?:ready|live|available|completed|shipped)|already\s+(?:ready|live|completed|shipped))\b",
+    re.IGNORECASE,
+)
+_NEGATIVE_NOT_READY_RE = re.compile(
+    r"\b(?:not\s+yet\s+(?:available|ready)|almost\s+ready|coming\s+soon|still\s+being\s+finalized|not\s+ready(?:\s+yet)?|can(?:'t|\u2019t|not)\s+share\s+(?:it|that)\s+yet)\b",
+    re.IGNORECASE,
+)
+
+
+def detect_availability_polarity_flip(source_text: str, candidate_text: str) -> bool:
+    """Catch corpus-prior polarity inversions like 'SOC 2 report is ready' -> 'almost ready / coming soon / not yet available'."""
+    src = source_text or ""
+    cand = candidate_text or ""
+    if not _POSITIVE_READY_RE.search(src):
+        return False
+    if _NEGATIVE_NOT_READY_RE.search(src):
+        return False
+    return bool(_NEGATIVE_NOT_READY_RE.search(cand))
+
+
 def has_clipped_ending(text: str, *, is_short_copy: bool = False) -> bool:
-    """Detect mid-sentence / mid-word truncation even on short drafts (clean complete titles exempt)."""
+    """Detect mid-sentence / mid-word truncation even on short drafts or mid-draft body paragraphs."""
     t = (text or "").strip()
     if not t:
         return True
+    _CLOSING_END_PUNCT = '.!?"\')]。！？…」』»›'
     # Catch dangling solitary orphan trailing line like "\n\nI" or "\n\nWe"
     lines = [ln.strip() for ln in t.splitlines() if ln.strip()]
     if len(lines) >= 2:
         last_line = lines[-1]
-        if last_line[-1] not in '.!?"\')]' and len(last_line.split()) <= 2:
+        if last_line[-1] not in _CLOSING_END_PUNCT and effective_word_count(last_line) <= 2:
             last_lword = re.sub(r"[^a-zA-Z]", "", last_line.split()[-1]).lower()
-            if len(last_lword) <= 2 or last_lword in _DANGLING_END_WORDS:
+            if (not is_cjk_heavy(last_line)) and (len(last_lword) <= 2 or last_lword in _DANGLING_END_WORDS):
                 return True
+    # Catch mid-draft clipped body paragraphs (e.g. "Your first voice is free if you would like\n\nLet me know!")
+    paras = [p.strip() for p in re.split(r"\n\s*\n+", t) if p.strip()]
+    if len(paras) >= 2:
+        for p in paras[:-1]:
+            pw = p.split()
+            p_eff_wc = effective_word_count(p)
+            if p_eff_wc < 6:
+                continue
+            if _HEADING_LINE_RE.match(p) or _EMAIL_GREETING_RE.match(p) or _EMAIL_SIGNOFF_RE.match(p):
+                continue
+            if p[-1] not in (_CLOSING_END_PUNCT + ":："):
+                last_pw = re.sub(r"[^a-zA-Z']", "", pw[-1]).lower() if pw else ""
+                if ((not is_cjk_heavy(p)) and last_pw in _DANGLING_END_WORDS) or p_eff_wc >= 8:
+                    return True
     # Always catch endings on dangling function words / prepositions / lone pronouns (e.g. 'to write like', '\n\nI')
     words = t.split()
-    if not words:
+    eff_wc = effective_word_count(t)
+    if not words or eff_wc == 0:
         return True
-    if t[-1] not in '.!?"\')]':
+    # A complete trailing URL (e.g. '...docs: https://example.com/path') is a clean ending without a trailing period
+    if re.search(r"https?://\S+$", t) and t[-1] not in ",;:-":
+        return False
+    non_en = is_likely_non_english(t)
+    if t[-1] not in _CLOSING_END_PUNCT:
         last_tok = re.sub(r"[^a-zA-Z']", "", words[-1]).lower()
-        if last_tok in _DANGLING_END_WORDS:
+        if (not non_en) and last_tok in _DANGLING_END_WORDS:
             return True
-        # Also catch trailing incomplete comma/colon/semicolon/dash
-        if t[-1] in ",;:-":
+        # Also catch trailing incomplete comma/colon/semicolon/dash/CJK comma
+        if t[-1] in ",;:-、，；：":
             return True
     if is_short_copy:
         return False
-    if len(words) < 8:
+    if eff_wc < 8:
         return False
-    return t[-1] not in '.!?"\')]'
+    return t[-1] not in _CLOSING_END_PUNCT
+
+
+_ABBREV_DOT_RE = re.compile(
+    r"\b(?:U\.S\.A|U\.S|U\.K|U\.N|E\.U|e\.g|i\.e|Dr|Mr|Mrs|Ms|Prof|Sr|Jr|vs|etc|Inc|Ltd|Corp|Co|St|Fig|No|al|approx)\.",
+    re.IGNORECASE,
+)
+_SENT_ABBREV_SENTINEL = "\u0000"
+
+
+def split_sentences(text: str) -> list[str]:
+    """Split prose into sentences without breaking on abbreviations like 'U.S.', 'e.g.', 'Dr.', or 'Inc.'."""
+    raw = (text or "").strip()
+    if not raw:
+        return []
+    # Protect internal periods of dotted abbreviations (U.S., e.g., i.e., Dr., etc.)
+    protected = _ABBREV_DOT_RE.sub(lambda m: m.group(0).replace(".", _SENT_ABBREV_SENTINEL), raw)
+    parts = [p.replace(_SENT_ABBREV_SENTINEL, ".").strip() for p in re.split(r"(?<=[.!?])\s+|(?<=[。！？])\s*|\n\s*\n+", protected)]
+    return [p for p in parts if p]
 
 
 def trim_to_complete_sentences(
@@ -2706,35 +4167,533 @@ def trim_to_complete_sentences(
     max_chars: int | None = None,
     max_words: int | None = None,
     glossary: dict[str, str] | list[str] | str | None = None,
+    protected_spans: list[str] | None = None,
+    hard_max_words: bool = False,
 ) -> str | None:
-    """Trim over-long prose to the longest prefix of complete sentences that fits budget and preserves anchors."""
+    """Trim over-long prose to complete sentences that fit budget while preserving anchors & protected spans."""
     t = (text or "").strip()
     if not t:
         return None
-    orig_fa = audit_faithfulness_1to1(source_text, t, glossary=glossary)
+    orig_fa = audit_faithfulness_1to1(source_text, t, glossary=glossary, protected_spans=protected_spans)
     orig_recall = orig_fa["anchor_recall"]
+    orig_missing_prot = len(orig_fa.get("missing_protected_spans") or [])
+    orig_dropped_bullets = len(orig_fa.get("dropped_bullets") or [])
 
-    # Split into sentence-like chunks preserving paragraph boundaries
-    chunks = [c.strip() for c in re.split(r"(?<=[.!?])\s+|\n\s*\n+", t) if c.strip()]
+    chunks = split_sentences(t)
     if len(chunks) <= 1:
         return None
 
+    src_wc_trim = effective_word_count(source_text)
+    min_trim_words = 0 if (max_chars is not None or hard_max_words) else max(4, int(src_wc_trim * 0.55))
+
+    def _fits_budget(cand: str) -> bool:
+        if not cand:
+            return False
+        if max_chars is not None and len(cand) > max_chars:
+            return False
+        if max_words is not None and effective_word_count(cand) > max_words:
+            return False
+        if min_trim_words and effective_word_count(cand) < min_trim_words:
+            return False
+        if has_clipped_ending(cand, is_short_copy=False):
+            return False
+        return True
+
+    joiner = "" if is_cjk_heavy(t) else " "
     best_trimmed: str | None = None
     for k in range(len(chunks) - 1, 0, -1):
-        cand = " ".join(chunks[:k]).strip()
-        if not cand:
+        cand = joiner.join(chunks[:k]).strip()
+        if not _fits_budget(cand):
             continue
-        if max_chars is not None and len(cand) > max_chars:
+        cand_fa = audit_faithfulness_1to1(source_text, cand, glossary=glossary, protected_spans=protected_spans)
+        if len(cand_fa.get("missing_protected_spans") or []) > orig_missing_prot:
             continue
-        if max_words is not None and len(cand.split()) > max_words:
+        if (not hard_max_words) and len(cand_fa.get("dropped_bullets") or []) > orig_dropped_bullets:
             continue
-        if has_clipped_ending(cand, is_short_copy=False):
-            continue
-        cand_fa = audit_faithfulness_1to1(source_text, cand, glossary=glossary)
-        if cand_fa["anchor_recall"] >= max(orig_recall - 1e-6, 0.999):
+        if cand_fa["anchor_recall"] >= max(orig_recall - 1e-6, 0.999 if orig_recall >= 0.999 else orig_recall - 1e-6):
             best_trimmed = cand
             break
+
+    # Fallback when a protected span (e.g. a trailing URL) lives in a later sentence:
+    # drop non-protected middle sentences first so we fit max_words WITHOUT losing protected spans!
+    if best_trimmed is None and protected_spans and len(chunks) >= 3:
+        prot_clean = [str(sp or "").strip() for sp in protected_spans if str(sp or "").strip()]
+        def _has_prot(s: str) -> bool:
+            s_low = re.sub(r"\bwww\.", "", s, flags=re.IGNORECASE).lower()
+            for sp in prot_clean:
+                if sp in s:
+                    return True
+                if _is_url_span(sp) and re.sub(r"\bwww\.", "", sp, flags=re.IGNORECASE).lower() in s_low:
+                    return True
+            return False
+
+        kept = list(chunks)
+        # Drop non-protected sentences from the back (preserving index 0 and all protected sentences)
+        while len(kept) > 1:
+            cand_now = " ".join(kept).strip()
+            if _fits_budget(cand_now):
+                cand_fa = audit_faithfulness_1to1(source_text, cand_now, glossary=glossary, protected_spans=protected_spans)
+                if len(cand_fa.get("missing_protected_spans") or []) <= orig_missing_prot:
+                    best_trimmed = cand_now
+                break
+            drop_idx = next((i for i in range(len(kept) - 1, 0, -1) if not _has_prot(kept[i])), None)
+            if drop_idx is None:
+                break
+            kept.pop(drop_idx)
+
     return best_trimmed
+
+
+_LEXICAL_GROUND_STOPWORDS = frozenset({
+    "the", "and", "for", "with", "your", "our", "their", "this", "that", "from",
+    "are", "was", "were", "have", "has", "had", "can", "will", "about", "into",
+    "more", "see", "also", "just", "very", "some", "such", "when", "where",
+    "which", "while", "these", "those", "they", "them", "you", "its", "but",
+    "all", "any", "how", "who", "what", "been", "being", "would", "could",
+    "should", "than", "then", "only", "even", "still", "here", "there", "each",
+    "other", "over", "under", "through", "between", "using", "used", "use",
+    "may", "might", "must", "shall", "own", "same", "both", "much", "many",
+})
+_LEXICAL_NEGATIONS = frozenset({
+    "not", "never", "no", "none", "without", "doesn't", "don't", "didn't",
+    "isn't", "aren't", "wasn't", "weren't", "won't", "can't", "cannot",
+    "hardly", "rarely", "neither", "nor",
+})
+
+
+_HEDGE_OR_CORREL_RE = re.compile(
+    r"\b(?:may|might|could|suggests?|suggested|suggesting|correlates?|correlated|correlation|"
+    r"associated\s+with|linked\s+to|tends?\s+to|partially|likely|unlikely|appears?\s+to|"
+    r"tentative(?:ly)?|modest(?:ly)?|weak(?:ly)?|some\s+evidence|preliminary|plausib(?:le|ly))\b",
+    re.IGNORECASE,
+)
+_STRONG_CAUSAL_OR_ABS_RE = re.compile(
+    r"\b(?:proves?|proved|proven|causes?|caused|causing|drives?|drove|driven|"
+    r"determines?|determined|guarantees?|guaranteed|always|never|eliminates?|eliminated|"
+    r"undeniably|conclusively|definitively|solely|inevitably)\b",
+    re.IGNORECASE,
+)
+
+
+def detect_modality_escalation(source_text: str, sentence: str) -> bool:
+    """Detect academic/technical meaning drift where hedged/correlational source language is upgraded
+    into strong causal or absolute claims absent from source_text (e.g. 'correlates with' -> 'drives').
+    """
+    src = (source_text or "").strip()
+    sent = (sentence or "").strip()
+    if not src or not sent or is_likely_non_english(src):
+        return False
+    if not _HEDGE_OR_CORREL_RE.search(src):
+        return False
+    src_strong = {m.group(0).lower() for m in _STRONG_CAUSAL_OR_ABS_RE.finditer(src)}
+    sent_strong = {m.group(0).lower() for m in _STRONG_CAUSAL_OR_ABS_RE.finditer(sent)}
+    # Strip quoted spans in output so verbatim quotes aren't flagged
+    sent_unquoted = re.sub(r'["\u201c][^"\u201d\n]{1,300}["\u201d]', " ", sent)
+    sent_strong_unq = {m.group(0).lower() for m in _STRONG_CAUSAL_OR_ABS_RE.finditer(sent_unquoted)}
+    new_strong = sent_strong_unq - src_strong
+    return bool(new_strong)
+
+
+def sentence_lexically_grounded(sentence: str, source_text: str) -> bool:
+    """Return True when a sentence is directly grounded in source_text lexically.
+
+    Guards against DeBERTa NLI false-positive 'neutral' outputs on technical
+    identifiers (e.g. HTTP headers like X-RateLimit-Remaining) or tiny pronoun
+    shifts ('current quota' -> 'your current quota'). Never exempts sentences
+    with newly introduced negations, modality/causality escalations, or numbers absent from source_text.
+    """
+    sent = (sentence or "").strip()
+    src = (source_text or "").strip()
+    if not sent or not src:
+        return False
+
+    sent_low = sent.lower().replace("\u2019", "'")
+    src_low = src.lower().replace("\u2019", "'")
+
+    # Never exempt if the sentence introduces a negation word not in source_text.
+    sent_words_all = re.findall(r"[^\W_]+(?:[-'_/][^\W_]+)*", sent_low)
+    src_words_set = set(re.findall(r"[^\W_]+(?:[-'_/][^\W_]+)*", src_low))
+    if any(w in _LEXICAL_NEGATIONS and w not in src_words_set for w in sent_words_all):
+        return False
+
+    # Never exempt if the sentence flips availability polarity (e.g. 'is ready' -> 'almost ready').
+    if detect_availability_polarity_flip(src, sent):
+        return False
+
+    # Never exempt if the sentence escalates hedged/correlational source language into hard causal/absolute claims.
+    if detect_modality_escalation(src, sent):
+        return False
+
+    # Never exempt if the sentence introduces any numeric token absent from source_text.
+    sent_nums = re.findall(r"\d+(?:[.,]\d+)*", sent_low)
+    if sent_nums and any(n not in src_low for n in sent_nums):
+        return False
+
+    content_tokens = [
+        w for w in sent_words_all
+        if len(w) >= 3 and w not in _LEXICAL_GROUND_STOPWORDS and w not in _LEXICAL_NEGATIONS
+    ]
+    if len(content_tokens) < 3:
+        return False
+
+    # Distinctive technical identifier (hyphenated header, snake_case, URL/path) shared with source_text
+    has_shared_tech_id = any(
+        (("-" in tok or "_" in tok or "/" in tok) and len(tok) >= 6 and tok in src_low)
+        for tok in content_tokens
+    )
+
+    # Check direct token match or substring match (handles singular/plural & hyphen splits).
+    matched = 0
+    for tok in content_tokens:
+        if tok in src_words_set or tok in src_low:
+            matched += 1
+        elif len(tok) >= 5 and tok[:-1] in src_low:
+            matched += 1
+    threshold = 0.55 if has_shared_tech_id else 0.72
+    return (matched / len(content_tokens)) >= threshold
+
+
+def _normalize_unsupported_sentences(
+    raw_unsup: list[Any] | None,
+    candidate_text: str,
+) -> list[dict[str, Any]]:
+    """Normalize NLI unsupported_sentences (accepting both indexed dicts and legacy strings) into indexed dicts."""
+    if not raw_unsup:
+        return []
+    cand_sents = split_sentences(candidate_text)
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in raw_unsup:
+        if isinstance(item, dict):
+            utxt = str(item.get("text") or "").strip()
+            if not utxt or utxt in seen:
+                continue
+            seen.add(utxt)
+            if "index" in item and item["index"] is not None:
+                s_idx = int(item["index"])
+            else:
+                s_idx = next((i for i, cs in enumerate(cand_sents) if cs == utxt), len(out))
+            entry: dict[str, Any] = {"index": s_idx, "text": utxt}
+            if item.get("entailment") is not None:
+                entry["entailment"] = round(float(item["entailment"]), 4)
+            if item.get("contradiction") is not None:
+                entry["contradiction"] = round(float(item["contradiction"]), 4)
+            out.append(entry)
+        else:
+            utxt = str(item or "").strip()
+            if not utxt or utxt in seen:
+                continue
+            seen.add(utxt)
+            s_idx = next((i for i, cs in enumerate(cand_sents) if cs == utxt), len(out))
+            out.append({"index": s_idx, "text": utxt})
+    return out
+
+
+def _remove_sentence_from_text(text: str, sentence: str) -> str:
+    """Remove a standalone sentence from text while preserving paragraph breaks cleanly."""
+    paras = [p.strip() for p in re.split(r"\n\s*\n+", text.strip()) if p.strip()]
+    new_paras: list[str] = []
+    removed = False
+    for p in paras:
+        sents = split_sentences(p)
+        kept: list[str] = []
+        for s in sents:
+            if (not removed) and s == sentence:
+                removed = True
+                continue
+            kept.append(s)
+        if kept:
+            new_paras.append(" ".join(kept))
+    return "\n\n".join(new_paras).strip()
+
+
+def apply_strict_postprocess(
+    *,
+    text: str,
+    faithfulness: dict[str, Any],
+    guards: dict[str, Any],
+    source_text: str,
+    glossary: dict[str, str] | list[str] | str | None = None,
+    protected_spans: list[str] | None = None,
+    max_words: int | None = None,
+    is_span_reroll: bool = False,
+) -> tuple[str, dict[str, Any], dict[str, Any]]:
+    """Apply strict-mode auto-pruning of standalone unsupported sentences & compute faithfulness['strict_passed']."""
+    cur_text = (text or "").strip()
+    cur_fa = dict(faithfulness or {})
+    cur_guards = dict(guards or {})
+    cur_issues = list(cur_fa.get("issues") or [])
+    cur_viols = list(cur_guards.get("violations") or [])
+    cur_unsup = _normalize_unsupported_sentences(cur_fa.get("unsupported_sentences"), cur_text)
+
+    pruned_sentences: list[str] = []
+    if cur_unsup and cur_text:
+        base_audit = audit_faithfulness_1to1(
+            source_text,
+            cur_text,
+            glossary=glossary,
+            is_span_reroll=is_span_reroll,
+            protected_spans=protected_spans,
+        )
+        base_recall = base_audit["anchor_recall"]
+        base_missing_urls = len(base_audit.get("missing_urls") or [])
+        base_missing_prot = len(base_audit.get("missing_protected_spans") or [])
+
+        remaining_unsup: list[dict[str, Any]] = []
+        for u in cur_unsup:
+            u_txt = u["text"]
+            candidate_pruned = _remove_sentence_from_text(cur_text, u_txt)
+            # Must leave >= 1 sentence and actually change text
+            if not candidate_pruned or candidate_pruned == cur_text:
+                remaining_unsup.append(u)
+                continue
+            rem_sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n\s*\n+", candidate_pruned) if s.strip()]
+            if len(rem_sents) < 1:
+                remaining_unsup.append(u)
+                continue
+            re_audit = audit_faithfulness_1to1(
+                source_text,
+                candidate_pruned,
+                glossary=glossary,
+                is_span_reroll=is_span_reroll,
+                protected_spans=protected_spans,
+            )
+            if (
+                re_audit["anchor_recall"] >= base_recall - 1e-6
+                and len(re_audit.get("missing_urls") or []) <= base_missing_urls
+                and len(re_audit.get("missing_protected_spans") or []) <= base_missing_prot
+            ):
+                cur_text = candidate_pruned
+                pruned_sentences.append(u_txt)
+            else:
+                remaining_unsup.append(u)
+
+        if pruned_sentences:
+            re_final = audit_faithfulness_1to1(
+                source_text,
+                cur_text,
+                glossary=glossary,
+                is_span_reroll=is_span_reroll,
+                protected_spans=protected_spans,
+            )
+            had_nli_con = "nli_contradiction" in cur_issues
+            cur_fa = _faithfulness_summary(re_final)
+            cur_issues = list(cur_fa.get("issues") or [])
+            if had_nli_con:
+                cur_fa["zero_hallucination"] = False
+                if "nli_contradiction" not in cur_issues:
+                    cur_issues.append("nli_contradiction")
+            if remaining_unsup:
+                cur_fa["unsupported_sentences"] = remaining_unsup
+                if "unsupported_claim" not in cur_issues:
+                    cur_issues.append("unsupported_claim")
+            else:
+                cur_fa.pop("unsupported_sentences", None)
+                cur_issues = [iss for iss in cur_issues if iss != "unsupported_claim"]
+            cur_fa["issues"] = cur_issues
+            cur_guards["strict_pruned_sentences"] = pruned_sentences
+            if max_words and int(max_words) > 0 and len(cur_text.split()) <= int(max_words):
+                cur_viols = [v for v in cur_viols if v != "over_max_words"]
+                cur_guards["violations"] = cur_viols
+
+    eff_mw = int(max_words) if (max_words and int(max_words) > 0) else None
+    over_max_words = ("over_max_words" in cur_viols) or bool(eff_mw is not None and effective_word_count(cur_text) > eff_mw)
+    if over_max_words and "over_max_words" not in cur_viols:
+        cur_viols.append("over_max_words")
+        cur_guards["violations"] = cur_viols
+
+    final_issues = list(cur_fa.get("issues") or [])
+    if over_max_words and "over_max_words" not in final_issues:
+        final_issues.append("over_max_words")
+        cur_fa["issues"] = final_issues
+    cur_fa["strict_passed"] = bool(
+        not (cur_fa.get("missing_urls") or [])
+        and not (cur_fa.get("missing_protected_spans") or [])
+        and (is_span_reroll or ("low_anchor_recall" not in final_issues))
+        and ("hallucinated_tokens" not in final_issues)
+        and not (cur_fa.get("hallucinated_tokens") or [])
+        and ("language_mismatch" not in final_issues)
+        and ("language_mismatch" not in cur_viols)
+        and ("nli_contradiction" not in final_issues)
+        and ("invented_quote" not in final_issues)
+        and ("rate_unit_mismatch" not in final_issues)
+        and ("dropped_bullet" not in final_issues)
+        and ("person_mismatch" not in cur_viols)
+        and not any(str(v).startswith("slop_word:") for v in cur_viols)
+        and not (cur_fa.get("unsupported_sentences") or [])
+        and ("length_explosion" not in final_issues)
+        and (not over_max_words)
+    )
+    return cur_text, cur_fa, cur_guards
+
+
+def enforce_max_words_budget(
+    *,
+    text: str,
+    faithfulness: dict[str, Any] | None,
+    guards: dict[str, Any] | None,
+    source_text: str,
+    max_words: int | None,
+    glossary: dict[str, str] | list[str] | str | None = None,
+    protected_spans: list[str] | None = None,
+    is_span_reroll: bool = False,
+) -> tuple[str, dict[str, Any] | None, dict[str, Any]]:
+    """Unconditionally enforce an explicit max_words budget (whether strict=True or strict=False).
+
+    Prefers complete-sentence trimming preserving maximum anchors & protected spans, falling back to
+    clean clause/word trimming (never mid-word clipping) when a single sentence exceeds max_words.
+    """
+    cur_text = (text or "").strip()
+    cur_fa = dict(faithfulness) if faithfulness is not None else None
+    cur_guards = dict(guards or {})
+    eff_mw = int(max_words) if (max_words is not None and int(max_words) > 0) else None
+    if eff_mw is None or not cur_text or effective_word_count(cur_text) <= eff_mw:
+        return cur_text, cur_fa, cur_guards
+
+    def _preserve_fa_meta(old_fa: dict[str, Any] | None, new_txt: str) -> dict[str, Any] | None:
+        if old_fa is None:
+            return None
+        re_raw = audit_faithfulness_1to1(
+            source_text,
+            new_txt,
+            glossary=glossary,
+            is_span_reroll=is_span_reroll,
+            protected_spans=protected_spans,
+        )
+        new_fa = _faithfulness_summary(re_raw)
+        if "nli_contradiction" in (old_fa.get("issues") or []):
+            new_fa["zero_hallucination"] = False
+            if "nli_contradiction" not in new_fa["issues"]:
+                new_fa["issues"].append("nli_contradiction")
+        old_unsup = _normalize_unsupported_sentences(old_fa.get("unsupported_sentences"), cur_text)
+        if old_unsup:
+            kept_unsup = [u for u in old_unsup if u.get("text") and u["text"] in new_txt]
+            if kept_unsup:
+                new_fa["unsupported_sentences"] = kept_unsup
+                if "unsupported_claim" not in new_fa["issues"]:
+                    new_fa["issues"].append("unsupported_claim")
+        return new_fa
+
+    trimmed: str | None = None
+
+    # 1. Try pruning standalone unsupported sentences first if they exist
+    if cur_fa and cur_fa.get("unsupported_sentences"):
+        trial = cur_text
+        for u in _normalize_unsupported_sentences(cur_fa.get("unsupported_sentences"), cur_text):
+            next_t = _remove_sentence_from_text(trial, u["text"])
+            if next_t and next_t != trial:
+                trial = next_t
+            if effective_word_count(trial) <= eff_mw:
+                trimmed = trial
+                break
+
+    # 2. Try lossless complete-sentence trimming
+    if trimmed is None:
+        trimmed = trim_to_complete_sentences(
+            cur_text,
+            source_text=source_text,
+            max_words=eff_mw,
+            glossary=glossary,
+            protected_spans=protected_spans,
+            hard_max_words=True,
+        )
+
+    # 3. Search complete-sentence subsets fitting <= eff_mw maximizing anchor retention & protected spans
+    if trimmed is None:
+        chunks = split_sentences(cur_text)
+        joiner = "" if is_cjk_heavy(cur_text) else " "
+        if len(chunks) >= 2:
+            candidates_sub: list[str] = []
+            # All valid prefixes
+            for k in range(len(chunks) - 1, 0, -1):
+                c_pre = joiner.join(chunks[:k]).strip()
+                if c_pre and effective_word_count(c_pre) <= eff_mw:
+                    candidates_sub.append(c_pre)
+            # Single-sentence drops (e.g. drop a middle/trailing sentence to preserve anchors in sentence 0 & last)
+            if len(chunks) <= 10:
+                for drop_i in range(len(chunks) - 1, -1, -1):
+                    rem = [ch for j, ch in enumerate(chunks) if j != drop_i]
+                    if rem:
+                        c_drop = joiner.join(rem).strip()
+                        if c_drop and effective_word_count(c_drop) <= eff_mw:
+                            candidates_sub.append(c_drop)
+                # Two-sentence drops for 4..8 sentence drafts
+                if not candidates_sub and len(chunks) >= 4:
+                    for i in range(len(chunks) - 1, 0, -1):
+                        for j in range(i - 1, -1, -1):
+                            rem = [ch for k, ch in enumerate(chunks) if k not in (i, j)]
+                            if rem:
+                                c_drop2 = joiner.join(rem).strip()
+                                if c_drop2 and effective_word_count(c_drop2) <= eff_mw:
+                                    candidates_sub.append(c_drop2)
+            # Individual sentences that fit
+            for ch in chunks:
+                if effective_word_count(ch) <= eff_mw:
+                    candidates_sub.append(ch)
+
+            seen_c: set[str] = set()
+            best_score: tuple[float, ...] | None = None
+            for cand in candidates_sub:
+                if cand in seen_c or has_clipped_ending(cand, is_short_copy=False):
+                    continue
+                seen_c.add(cand)
+                fa_c = audit_faithfulness_1to1(
+                    source_text,
+                    cand,
+                    glossary=glossary,
+                    is_span_reroll=is_span_reroll,
+                    protected_spans=protected_spans,
+                )
+                score = (
+                    -float(len(fa_c.get("missing_protected_spans") or [])),
+                    float(fa_c["anchor_recall"]),
+                    -float(len(fa_c.get("dropped_bullets") or [])),
+                    float(effective_word_count(cand)),
+                )
+                if best_score is None or score > best_score:
+                    best_score = score
+                    trimmed = cand
+
+    # 4. Single-sentence clean clause/word fallback (never mid-word clipping)
+    if trimmed is None:
+        base_sent = split_sentences(cur_text)[0] if split_sentences(cur_text) else cur_text
+        if is_cjk_heavy(base_sent):
+            max_chars_cjk = max(4, eff_mw * 2)
+            clipped_cjk = base_sent[:max_chars_cjk].rstrip("、，；：,;: ")
+            trimmed = f"{clipped_cjk}。" if clipped_cjk and clipped_cjk[-1] not in "。！？.!?" else clipped_cjk
+        else:
+            # Prefer a clean clause boundary inside eff_mw words
+            words = base_sent.split()
+            prefix_txt = " ".join(words[:eff_mw])
+            clause_matches = list(re.finditer(r"[,;:]\s+", prefix_txt))
+            chosen = prefix_txt
+            for m in reversed(clause_matches):
+                cand_cl = prefix_txt[: m.start()].strip()
+                if effective_word_count(cand_cl) >= max(3, eff_mw // 2):
+                    chosen = cand_cl
+                    break
+            c_words = chosen.split()
+            while len(c_words) > 3:
+                last_clean = re.sub(r"[^a-zA-Z']", "", c_words[-1]).lower()
+                if last_clean in _DANGLING_END_WORDS:
+                    c_words.pop()
+                else:
+                    break
+            chosen = " ".join(c_words).rstrip(",;:-—– ")
+            if chosen and chosen[-1] not in '.!?"\')]':
+                chosen += "."
+            trimmed = chosen
+
+    if trimmed and trimmed != cur_text and effective_word_count(trimmed) <= eff_mw:
+        cur_text = trimmed
+        cur_fa = _preserve_fa_meta(cur_fa, cur_text)
+        cur_viols = [v for v in (cur_guards.get("violations") or []) if v != "over_max_words"]
+        cur_guards["violations"] = cur_viols
+        cur_guards["max_words_trimmed"] = True
+        if cur_fa is not None:
+            cur_fa["issues"] = [iss for iss in (cur_fa.get("issues") or []) if iss != "over_max_words"]
+
+    return cur_text, cur_fa, cur_guards
 
 
 def select_best_translation_candidate(
@@ -2742,11 +4701,13 @@ def select_best_translation_candidate(
     *,
     source_text: str,
     target_words: int | None = None,
+    max_words: int | None = None,
     max_chars: int | None = None,
     logit_scores: list[dict[str, Any]] | None = None,
     cand_ppls: list[float] | None = None,
-    nli_scores: list[dict[str, float]] | None = None,
+    nli_scores: list[dict[str, Any]] | None = None,
     glossary: dict[str, str] | list[str] | str | None = None,
+    protected_spans: list[str] | None = None,
     is_short_copy: bool = False,
     single_paragraph: bool = False,
     join_paragraphs: bool = False,
@@ -2755,20 +4716,27 @@ def select_best_translation_candidate(
     is_mid_document: bool = False,
     forbidden_terms: list[str] | None = None,
     fmt: str | None = None,
+    person: str = "auto",
+    no_anecdotes: bool | None = None,
+    strict: bool = False,
 ) -> dict[str, Any]:
     """v3 Human-Faithful Joint Guard: Zero-Hallucination + 100% Anchor Recall + Anti-Copy + NLI + Human Logit/PPL Zone."""
     if not candidates:
         raise ValueError("candidates list must not be empty.")
 
     scored: list[dict[str, Any]] = []
-    src_wc = max(1, len((source_text or "").split()))
-    short_mode = bool(is_short_copy or (src_wc <= 12 and not re.search(r"[.!?]", source_text or "")))
+    src_wc = max(1, effective_word_count(source_text))
+    short_mode = bool(is_short_copy or (src_wc <= 12 and not re.search(r"[.!?。！？]", source_text or "")))
     eff_single_para = bool(single_paragraph or short_mode or is_span_reroll)
     eff_join_para = bool(join_paragraphs and not short_mode and not is_span_reroll)
-    eff_max_chars: int | None = int(max_chars) if (max_chars and int(max_chars) > 0) else None
+    explicit_max_chars = bool(max_chars and int(max_chars) > 0)
+    eff_max_chars: int | None = int(max_chars) if explicit_max_chars else None
+    eff_max_words: int | None = int(max_words) if (max_words and int(max_words) > 0) else None
     if eff_max_chars is None and (fmt or "").strip().lower() == "x_post":
         eff_max_chars = 280
     min_cand_words = max(2, int(src_wc * 0.50)) if (short_mode or is_span_reroll) else min(14, max(5, int(src_wc * 0.60)))
+    if eff_max_words is not None:
+        min_cand_words = min(min_cand_words, max(2, int(eff_max_words * 0.50)))
     min_w = min(min_cand_words, max(2 if (short_mode or is_span_reroll) else 5, int((target_words or src_wc) * 0.45)))
     src_low = (source_text or "").lower()
     src_norm = re.sub(r"\s+", " ", src_low).strip()
@@ -2776,6 +4744,16 @@ def select_best_translation_candidate(
     src_has_bro_emoji = bool(_BRO_EMOJI_RE.search(source_text or ""))
     src_has_comment_cta = bool(_COMMENT_CTA_RE.search(source_text or ""))
     src_has_contrib = bool(_CONTRIBUTOR_SHOUTOUT_RE.search(source_text or ""))
+    src_has_fp_singular = _count_first_person_singular(source_text or "") > 0
+    src_has_fp_any = src_has_fp_singular or (_count_first_person_plural(source_text or "") > 0)
+    src_has_anecdote = bool(_ANECDOTE_CUE_RE.search(source_text or ""))
+    eff_person = (person or "auto").strip().lower()
+    fmt_low = (fmt or "").strip().lower()
+    eff_no_anecdotes = (
+        (fmt_low in _REFERENCE_NO_ANECDOTE_FMTS)
+        if no_anecdotes is None
+        else bool(no_anecdotes)
+    )
     clean_forbidden = [t.strip().lower() for t in (forbidden_terms or []) if t and t.strip()]
 
     for idx, raw in enumerate(candidates):
@@ -2792,7 +4770,13 @@ def select_best_translation_candidate(
             single_paragraph=eff_single_para,
             join_paragraphs=eff_join_para,
         )
-        fa = audit_faithfulness_1to1(source_text, c, glossary=glossary, is_span_reroll=is_span_reroll)
+        fa = audit_faithfulness_1to1(
+            source_text,
+            c,
+            glossary=glossary,
+            is_span_reroll=is_span_reroll,
+            protected_spans=protected_spans,
+        )
 
         slop_ok, sv, burst = editorial_slop_gate(c, source_text=source_text, allow_quotes=False, min_words=min_w)
         dangling = has_dangling_colon(c)
@@ -2808,26 +4792,60 @@ def select_best_translation_candidate(
             + 25.0 * len(fa["halluc_numbers"])
             + 18.0 * (len(fa["halluc_entities"]) + len(fa["halluc_topic"]))
         )
-        # 2. Dominant Anchor Fact Recall penalties (anchor_recall dominates ranking!)
+        # 2. Dominant Anchor Fact Recall + Protected Span + Quote/Rate-Unit penalties
+        #    Per-anchor missing penalties (>= 40.0) guarantee missing anchors/facts ALWAYS outrank over_max_chars!
         cost += (
-            35.0 * len(fa["missing_urls"])
-            + 25.0 * len(fa["missing_handles"])
-            + 22.0 * (len(fa["missing_dollars"]) + len(fa["missing_percents"]))
-            + 14.0 * len(fa["missing_numbers"])
-            + 12.0 * len(fa["missing_entities"])
-            + 12.0 * len(fa.get("missing_phrases") or [])
+            60.0 * len(fa["missing_urls"])
+            + 50.0 * len(fa["missing_handles"])
+            + 50.0 * (len(fa["missing_dollars"]) + len(fa["missing_percents"]))
+            + 42.0 * len(fa["missing_numbers"])
+            + 40.0 * len(fa["missing_entities"])
+            + 40.0 * len(fa.get("missing_phrases") or [])
+            + 90.0 * len(fa.get("missing_protected_spans") or [])
             + 120.0 * (1.0 - fa["anchor_recall"])
         )
-        # 3. Anti-Copy Ceiling: strongly reject verbatim AI phrasing copies (>14% non-anchor 4-gram overlap)
+        if fa.get("invented_quotes"):
+            cost += 95.0 * len(fa["invented_quotes"])
+        if fa.get("rate_unit_mismatches"):
+            cost += 100.0 * len(fa["rate_unit_mismatches"])
+        lang_mismatch = ("language_mismatch" in fa.get("issues", [])) or bool(
+            is_cjk_heavy(source_text) and not is_cjk_heavy(c)
+        )
+        if lang_mismatch:
+            cost += 120.0
+            if "language_mismatch" not in fa["issues"]:
+                fa["issues"].append("language_mismatch")
+        # 3. Anti-Copy Ceiling: reject verbatim AI phrasing copies while relaxing threshold on non-English
+        #    and capping copy cost strictly below NLI hallucination/entailment penalties so faithfulness always wins!
+        src_is_non_en = is_likely_non_english(source_text or "")
+        low_anchor_src = int(fa.get("total_anchors", 0)) <= 1
         copy_ov = fa["copy_4gram"]
-        if (not short_mode) and copy_ov > 0.14:
-            cost += (copy_ov - 0.14) * 95.0
-            if copy_ov > 0.35:
-                cost += 30.0
-        # On short copy (taglines/titles), gently prefer a fresh voice rewrite over an identical echo
+        copy_soft_start = 0.42 if src_is_non_en else 0.14
+        copy_ceil_flag = 0.52 if src_is_non_en else 0.22
+        if (not short_mode) and copy_ov > copy_soft_start:
+            copy_pen = (copy_ov - copy_soft_start) * (22.0 if src_is_non_en else 65.0)
+            if copy_ov > (0.62 if src_is_non_en else 0.35):
+                copy_pen += 6.0 if src_is_non_en else 18.0
+            cost += min(14.0 if src_is_non_en else 38.0, copy_pen)
+        # Heavy per-bullet coverage guard: never let a shorter draft that dropped a bullet beat a complete draft
+        dropped_b = fa.get("dropped_bullets") or []
+        if dropped_b:
+            cost += 95.0 * len(dropped_b)
+        # Anti-Verbatim-Echo Guard (applies to short tweets/taglines AND full prose rephrase mode!)
         cand_norm = re.sub(r"\s+", " ", c.lower()).strip()
-        if short_mode and src_norm and cand_norm == src_norm:
-            cost += 6.0
+        src_norm_nopunct = re.sub(r"[^\w\s]", "", src_norm).replace("_", "").strip()
+        cand_norm_nopunct = re.sub(r"[^\w\s]", "", cand_norm).replace("_", "").strip()
+        verbatim_echo = False
+        if src_norm_nopunct and cand_norm_nopunct == src_norm_nopunct:
+            cost += 65.0
+            verbatim_echo = True
+        elif short_mode:
+            if copy_ov > 0.45:
+                cost += (copy_ov - 0.45) * 65.0
+            if copy_ov >= 0.85:
+                verbatim_echo = True
+        elif copy_ov >= (0.92 if src_is_non_en else 0.88):
+            verbatim_echo = True
         # During revise() rerolls, heavily penalize echoing the rejected span verbatim
         if avoid_norm:
             avoid_ov = non_anchor_4gram_copy_ratio(avoid_text or "", c)
@@ -2866,6 +4884,9 @@ def select_best_translation_candidate(
             elif ppl > 36.0:
                 cost += min(12.0, (ppl - 36.0) * 0.35)
 
+        if "polarity_flip" in fa.get("issues", []):
+            cost += 110.0
+
         # 3c. Dominant GPU-batched NLI semantic faithfulness guard (catches invented prose & polarity flips)
         nli_ent: float | None = None
         nli_con: float | None = None
@@ -2876,6 +4897,19 @@ def select_best_translation_candidate(
             contradiction_max = float(nli_item.get("contradiction_max", 0.0))
             entailment_mean = float(nli_item.get("entailment_mean", 1.0))
             unsupported_frac = float(nli_item.get("unsupported_frac", 0.0))
+            raw_unsup_sents = _normalize_unsupported_sentences(nli_item.get("unsupported_sentences"), c)
+            unsup_sents = [
+                u for u in raw_unsup_sents
+                if not (
+                    float(u.get("contradiction", contradiction_max)) < 0.20
+                    and sentence_lexically_grounded(u.get("text", ""), source_text)
+                )
+            ]
+            if raw_unsup_sents and len(unsup_sents) < len(raw_unsup_sents):
+                unsupported_frac = round(
+                    unsupported_frac * (len(unsup_sents) / max(1, len(raw_unsup_sents))),
+                    4,
+                )
             nli_con = round(contradiction_max, 4)
             nli_ent = round(entailment_mean, 4)
             nli_unsup = round(unsupported_frac, 4)
@@ -2886,13 +4920,24 @@ def select_best_translation_candidate(
                 fa["zero_hallucination"] = False
                 if "nli_contradiction" not in fa["issues"]:
                     fa["issues"].append("nli_contradiction")
-            cost += unsupported_frac * 28.0
-            if unsupported_frac > 0.40:
+            if unsupported_frac > 0.35 or unsup_sents:
+                # Faithfulness strictly dominates copy_ceiling: even 1 unsupported sentence adds >= 48 cost
+                cost += 35.0 + unsupported_frac * 55.0 + 18.0 * len(unsup_sents)
                 nli_viols.append(f"nli_unsupported:{unsupported_frac:.2f}")
-            cost += max(0.0, 0.75 - entailment_mean) * 20.0
+                if "unsupported_claim" not in fa["issues"]:
+                    fa["issues"].append("unsupported_claim")
+                if unsup_sents:
+                    fa["unsupported_sentences"] = unsup_sents
+            else:
+                cost += unsupported_frac * 32.0
+            ent_weight = 38.0 if (low_anchor_src or src_is_non_en) else 20.0
+            ent_target = 0.82 if (low_anchor_src or src_is_non_en) else 0.75
+            cost += max(0.0, ent_target - entailment_mean) * ent_weight
 
-        # 4. Length ratio, max_chars & span-scoped obedience
+        # 4. Length ratio, max_words, max_chars & span-scoped obedience
         ref_tw = int(target_words) if (target_words and int(target_words) > 0) else src_wc
+        if eff_max_words is not None:
+            ref_tw = min(ref_tw, eff_max_words)
         r = fa["cand_words"] / max(ref_tw, 1)
         length_viols: list[str] = []
         if is_span_reroll:
@@ -2903,16 +4948,29 @@ def select_best_translation_candidate(
                 cost += 80.0 + (0.45 - r) * 40.0
                 length_viols.append("span_too_short")
         else:
-            max_ratio = 1.50 if (short_mode or (fmt or "").lower() == "x_post") else 1.40
+            max_ratio = 1.25
             if r < 0.60:
                 cost += (0.60 - r) * 35.0
             elif r > max_ratio:
-                cost += (r - max_ratio) * (35.0 if (short_mode or (fmt or "").lower() == "x_post") else 22.0)
-                if r > 1.85:
+                cost += (r - max_ratio) * (38.0 if (short_mode or fmt_low == "x_post") else 28.0)
+                if (not target_words) and src_wc <= 65 and r > 1.38:
+                    cost += 28.0
+                    length_viols.append("tail_bloat")
+                if r > 1.45:
+                    cost += 35.0
+                    length_viols.append("length_bloat")
+                if r > 1.70:
                     cost += 45.0
                     length_viols.append("length_explosion")
+        if eff_max_words is not None and fa["cand_words"] > eff_max_words:
+            cost += 55.0 + (fa["cand_words"] - eff_max_words) * 1.5
+            length_viols.append("over_max_words")
         if eff_max_chars is not None and len(c) > eff_max_chars:
-            cost += 45.0 + (len(c) - eff_max_chars) * 0.5
+            if explicit_max_chars:
+                cost += 40.0 + min(35.0, (len(c) - eff_max_chars) * 0.4)
+            else:
+                # Implicit x_post 280-char soft cap must NEVER outrank dropped_bullet or missing anchors
+                cost += min(30.0, 12.0 + (len(c) - eff_max_chars) * 0.25)
             length_viols.append("over_max_chars")
         if fa["cand_words"] < min_cand_words:
             cost += 30.0
@@ -2923,9 +4981,16 @@ def select_best_translation_candidate(
         if multi_para_expanded:
             cost += 60.0
 
-        # 5. Mid-doc opener, bro-emoji, contributor shoutout, comment CTA, glossary leak, forbidden terms, slop
+        # 5. Mid-doc opener, bro-emoji, contributor shoutout, comment CTA, glossary leak,
+        #    forbidden terms, person & no_anecdotes guards, slop
         cand_low = c.lower()
         extra_viols: list[str] = []
+        if fa.get("invented_quotes"):
+            extra_viols.append("invented_quote")
+        if fa.get("rate_unit_mismatches"):
+            extra_viols.append("rate_unit_mismatch")
+        for msp in fa.get("missing_protected_spans") or []:
+            extra_viols.append(f"missing_protected:{msp}")
         mid_doc_opener = bool(is_mid_document and _MID_DOC_OPENER_RE.search(c))
         if mid_doc_opener:
             cost += 80.0
@@ -2943,9 +5008,44 @@ def select_best_translation_candidate(
             cost += 85.0
             extra_viols.append("glossary_leak")
         for ft in clean_forbidden:
-            if re.search(rf"\b{re.escape(ft)}\b", cand_low):
+            if _matches_forbidden_term(ft, cand_low):
                 cost += 90.0
                 extra_viols.append(f"forbidden_term:{ft}")
+
+        # Deterministic person guard (English pronouns outside quotes; explicit person="none" ALWAYS enforces
+        # third-person even when translating 1st-person source text!)
+        if not is_likely_non_english(source_text or ""):
+            c_unquoted = re.sub(r'["\u201c][^"\u201d\n]{1,300}["\u201d]', " ", c)
+            if eff_person == "none":
+                fp_hits = _count_first_person_singular(c_unquoted) + _count_first_person_plural(c_unquoted)
+                if fp_hits > 0:
+                    cost += min(96.0, 28.0 * fp_hits)
+                    extra_viols.append("person_mismatch")
+                if not _SECOND_PERSON_RE.search(source_text or ""):
+                    sp_hits = _count_second_person(c_unquoted)
+                    if sp_hits > 0:
+                        cost += min(48.0, 12.0 * sp_hits)
+                        if "person_mismatch" not in extra_viols:
+                            extra_viols.append("person_mismatch")
+            elif eff_person == "we":
+                fp_sing_hits = _count_first_person_singular(c_unquoted)
+                if fp_sing_hits > 0:
+                    cost += min(90.0, 25.0 * fp_sing_hits)
+                    extra_viols.append("person_mismatch")
+
+            # Deterministic no_anecdotes guard (English anecdote cues)
+            if eff_no_anecdotes and not src_has_anecdote and _ANECDOTE_CUE_RE.search(c):
+                cost += 65.0
+                extra_viols.append("anecdote_violation")
+        else:
+            pov_flip = detect_french_pov_flip(source_text or "", c)
+            if pov_flip:
+                cost += 50.0
+                extra_viols.append(f"pov_flip:{pov_flip}")
+        if dropped_b:
+            extra_viols.append("dropped_bullet")
+        if lang_mismatch:
+            extra_viols.append("language_mismatch")
 
         prompt_echo = has_prompt_echo(c)
         if prompt_echo:
@@ -2967,12 +5067,21 @@ def select_best_translation_candidate(
             elif v.startswith("slop_word:"):
                 cost += 25.0
             elif v in _STRUCTURAL_PATTERN_NAMES:
-                cost += 20.0
+                cost += 22.0
+            elif v in ("staccato_chain", "repeated_openers"):
+                cost += 18.0
             else:
                 cost += 4.0
 
+        # 2x Sentence-1 Opener Slop Guard: catch Qwen3.5 cold-start web-AI openers before LoRA locks in
+        s1_slop = detect_sentence1_opener_slop(c)
+        if s1_slop:
+            cost += 20.0 * len(s1_slop)
+            extra_viols.extend(f"opener_slop:{tag}" for tag in s1_slop)
+
         all_viols = list(dict.fromkeys(
             (["prompt_echo"] if prompt_echo else [])
+            + (["verbatim_echo"] if verbatim_echo else [])
             + (["duplicate_paragraph"] if dup_paras else [])
             + (["multi_paragraph"] if multi_para_expanded else [])
             + (["clipped_ending"] if clipped else [])
@@ -2981,7 +5090,7 @@ def select_best_translation_candidate(
             + [f"stilted:{w}" for w in stilted_hits]
             + [f"halluc:{t}" for t in fa["hallucinated_tokens"]]
             + [f"missing:{a}" for a in fa["missing_anchors"]]
-            + (["copy_ceiling"] if (not short_mode and copy_ov > 0.22) else [])
+            + (["copy_ceiling"] if (not short_mode and copy_ov > copy_ceil_flag) else [])
             + (["dangling_colon"] if dangling else [])
             + ([orphan_why] if (orphan and orphan_why) else [])
             + nli_viols
@@ -2995,18 +5104,21 @@ def select_best_translation_candidate(
             + len(fa["halluc_numbers"])
             + len(fa["missing_dollars"])
             + len(fa["missing_percents"])
+            + len(fa.get("rate_unit_mismatches") or [])
         ) == 0
         slop_clean = len(non_ent_sv) == 0 and (len(extra_viols) == 0)
         nli_ok = (nli_con is None) or (nli_con < 0.45)
         passed_all = (
             (not prompt_echo)
+            and (not verbatim_echo)
             and (not dup_paras)
             and (not multi_para_expanded)
             and (not clipped)
             and (not length_viols)
             and fa["zero_hallucination"]
             and fa["anchor_recall"] >= 0.999
-            and (short_mode or copy_ov <= 0.22)
+            and not (fa.get("missing_protected_spans") or [])
+            and (short_mode or copy_ov <= copy_ceil_flag)
             and slop_clean
             and nli_ok
             and (not dangling)
@@ -3036,48 +5148,99 @@ def select_best_translation_candidate(
             scored_item["nli_unsupported_frac"] = nli_unsup
         scored.append(scored_item)
 
-    best_idx = min(range(len(scored)), key=lambda i: (scored[i]["cost"], i))
+    def _candidate_rank_key(i: int) -> tuple[Any, ...]:
+        item = scored[i]
+        if strict:
+            s_fa = item["faithfulness"]
+            s_issues = set(s_fa.get("issues") or [])
+            has_lang = 1 if ("language_mismatch" in s_issues) else 0
+            has_drop = 1 if (s_fa.get("dropped_bullets") or []) else 0
+            has_miss = 1 if ((s_fa.get("missing_anchors") or []) or (s_fa.get("missing_protected_spans") or [])) else 0
+            has_halluc = 1 if (s_fa.get("hallucinated_tokens") or []) else 0
+            return (has_lang, has_drop, has_miss, has_halluc, item["cost"], i)
+        return (item["cost"], i)
+
+    best_idx = min(range(len(scored)), key=_candidate_rank_key)
     best = scored[best_idx]
     best_text = best["text"]
     best_fa = best["faithfulness"]
+    best_violations = list(best["violations"])
+
+    def _preserve_nli_metadata(old_fa: dict[str, Any], new_fa: dict[str, Any], new_txt: str) -> dict[str, Any]:
+        if "nli_contradiction" in old_fa.get("issues", []):
+            new_fa["zero_hallucination"] = False
+            if "nli_contradiction" not in new_fa["issues"]:
+                new_fa["issues"].append("nli_contradiction")
+        old_unsup = old_fa.get("unsupported_sentences") or []
+        if old_unsup:
+            kept_unsup = [u for u in old_unsup if isinstance(u, dict) and u.get("text") and u["text"] in new_txt]
+            if kept_unsup:
+                new_fa["unsupported_sentences"] = kept_unsup
+                if "unsupported_claim" not in new_fa["issues"]:
+                    new_fa["issues"].append("unsupported_claim")
+        return new_fa
 
     # Safe post-selection rescue 1: if a mid-document span STILL begins with a reflex email greeting
     # followed by the real body sentence, strip ONLY that bogus greeting prefix cleanly.
     if is_mid_document and _STRIPPABLE_MID_DOC_GREETING_RE.match(best_text):
         stripped_greet = _STRIPPABLE_MID_DOC_GREETING_RE.sub("", best_text, count=1).strip()
         if stripped_greet and len(stripped_greet.split()) >= max(4, min_cand_words // 2):
-            re_fa = audit_faithfulness_1to1(source_text, stripped_greet, glossary=glossary, is_span_reroll=is_span_reroll)
-            if re_fa["anchor_recall"] >= best_fa["anchor_recall"] - 1e-6:
+            re_fa = audit_faithfulness_1to1(
+                source_text,
+                stripped_greet,
+                glossary=glossary,
+                is_span_reroll=is_span_reroll,
+                protected_spans=protected_spans,
+            )
+            if (
+                re_fa["anchor_recall"] >= best_fa["anchor_recall"] - 1e-6
+                and len(re_fa.get("missing_protected_spans") or []) <= len(best_fa.get("missing_protected_spans") or [])
+            ):
                 best_text = stripped_greet
-                if "nli_contradiction" in best_fa.get("issues", []):
-                    re_fa["zero_hallucination"] = False
-                    if "nli_contradiction" not in re_fa["issues"]:
-                        re_fa["issues"].append("nli_contradiction")
-                best_fa = re_fa
+                best_fa = _preserve_nli_metadata(best_fa, re_fa, best_text)
 
-    # Safe post-selection rescue 2: if winner still exceeds max_chars or 1.5x target_words,
-    # try cleanly trimming to the last complete sentence that preserves all anchors and fits budget!
+    # Safe post-selection rescue 2: if winner still exceeds max_chars, hard max_words, or 1.28x input/target budget,
+    # try cleanly trimming to the last complete sentence that preserves all anchors & protected spans and fits budget!
     over_chars = eff_max_chars is not None and len(best_text) > eff_max_chars
-    over_words = bool(target_words and int(target_words) > 0 and len(best_text.split()) > int(round(int(target_words) * 1.5)))
-    if over_chars or over_words:
+    budget_base = max(int(target_words) if (target_words and int(target_words) > 0) else 0, src_wc)
+    soft_word_cap = int(round(budget_base * 1.28)) if budget_base >= 12 else 0
+    if eff_max_words is not None:
+        eff_word_cap = eff_max_words
+    else:
+        eff_word_cap = soft_word_cap
+    over_hard_words = bool(eff_max_words is not None and effective_word_count(best_text) > eff_max_words)
+    over_soft_words = bool(eff_max_words is None and soft_word_cap >= 15 and effective_word_count(best_text) > soft_word_cap)
+    if over_chars or over_hard_words or over_soft_words:
         trimmed = trim_to_complete_sentences(
             best_text,
             source_text=source_text,
             max_chars=eff_max_chars,
-            max_words=int(round(int(target_words) * 1.5)) if (target_words and int(target_words) > 0) else None,
+            max_words=eff_word_cap if (eff_max_words is not None or eff_word_cap >= 12) else None,
             glossary=glossary,
+            protected_spans=protected_spans,
+            hard_max_words=bool(eff_max_words is not None),
         )
         if trimmed:
             best_text = trimmed
-            re_fa = audit_faithfulness_1to1(source_text, best_text, glossary=glossary, is_span_reroll=is_span_reroll)
-            if "nli_contradiction" in best_fa.get("issues", []):
-                re_fa["zero_hallucination"] = False
-                if "nli_contradiction" not in re_fa["issues"]:
-                    re_fa["issues"].append("nli_contradiction")
-            best_fa = re_fa
+            re_fa = audit_faithfulness_1to1(
+                source_text,
+                best_text,
+                glossary=glossary,
+                is_span_reroll=is_span_reroll,
+                protected_spans=protected_spans,
+            )
+            best_fa = _preserve_nli_metadata(best_fa, re_fa, best_text)
+            if eff_max_words is not None and effective_word_count(best_text) <= eff_max_words:
+                best_violations = [v for v in best_violations if v != "over_max_words"]
+            if eff_max_chars is not None and len(best_text) <= eff_max_chars:
+                best_violations = [v for v in best_violations if v != "over_max_chars"]
+
+    if eff_max_words is not None and effective_word_count(best_text) > eff_max_words:
+        if "over_max_words" not in best_violations:
+            best_violations.append("over_max_words")
 
     guards_out: dict[str, Any] = {
-        "passed_all": best["passed_all"],
+        "passed_all": best["passed_all"] and ("over_max_words" not in best_violations),
         "zero_hallucination": best_fa["zero_hallucination"],
         "anchor_recall": best_fa["anchor_recall"],
         "copy_4gram": best_fa["copy_4gram"],
@@ -3088,7 +5251,7 @@ def select_best_translation_candidate(
         "dangling_colon": best["dangling_colon"],
         "orphan_ref": best["orphan_ref"],
         "clipped_ending": best["clipped_ending"],
-        "violations": best["violations"],
+        "violations": best_violations,
         "guard_cost": best["cost"],
         "candidates_generated": len(candidates),
         "chosen_index": best_idx,
@@ -3134,7 +5297,12 @@ def apply_atomic_replacements(
         rep_str = str(item.get("replace") if item.get("replace") is not None else item.get("new") or "")
         if not find_str:
             continue
-        rep_clean = detox_dashes_and_quotes(rep_str)
+        lead_m = re.match(r"^[ \t]+", rep_str)
+        lead_ws = lead_m.group(0) if lead_m else ""
+        trail_m = re.search(r"[ \t]+$", rep_str) if rep_str.strip() else None
+        trail_ws = trail_m.group(0) if trail_m else ""
+        rep_core = detox_dashes_and_quotes(rep_str)
+        rep_clean = f"{lead_ws}{rep_core}{trail_ws}" if rep_core else (rep_str if (rep_str and not rep_str.strip()) else "")
         max_count = int(item.get("count", 1))
         if max_count < 0:
             max_count = 0

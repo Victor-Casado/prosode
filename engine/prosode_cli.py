@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Prosode Local CLI: clean samples, train private voice LoRAs, serve, draft, and revise.
+"""Prosode Local CLI: clean samples, train private V2 voice LoRAs + Playbooks, serve, draft, and revise.
 
-Wraps the core Prosode ML engine (`cleanroom.py`, `daytona_train_job.py`,
+Wraps the core Prosode V2 ML engine (`cleanroom.py`, `daytona_train_job.py`,
 `daytona_infer_server.py`) so humans and coding agents can run the entire
-pipeline on any local or cloud CUDA GPU without R2 or Daytona accounts.
+pure-user training & inference pipeline on any local or cloud CUDA GPU without
+R2 or Daytona accounts.
 
 Examples:
   python engine/prosode_cli.py clean samples.jsonl
   python engine/prosode_cli.py train --voice pm_slack --samples samples.jsonl --output ./adapters/pm_slack
+  python engine/prosode_cli.py playbook --adapter ./adapters/pm_slack
   python engine/prosode_cli.py serve --port 8000
-  python engine/prosode_cli.py draft --adapter ./adapters/pm_slack --text "We need to migrate the billing webhook..."
+  python engine/prosode_cli.py draft --adapter ./adapters/pm_slack --notes "- I cut billing webhook retries to 3\n- P95 latency dropped 42%"
 """
 from __future__ import annotations
 
@@ -77,7 +79,7 @@ def cmd_train(args: argparse.Namespace) -> int:
     out_dir = Path(args.output or f"./adapters/{args.voice}").resolve()
     out_dir.parent.mkdir(parents=True, exist_ok=True)
 
-    job = {
+    job: dict[str, Any] = {
         "job_id": f"local_{args.voice}",
         "voice_id": args.voice,
         "voice_description": args.voice_desc,
@@ -85,19 +87,25 @@ def cmd_train(args: argparse.Namespace) -> int:
         "samples_file": str(samples_path),
         "output_dir": str(out_dir),
         "format": args.format,
-        "lora_r": args.lora_r,
-        "lora_alpha": args.lora_alpha,
-        "epochs": args.epochs,
-        "learning_rate": args.lr,
         "r2_upload": False,
     }
+    if args.lora_r is not None:
+        job["lora_r"] = args.lora_r
+    if args.lora_alpha is not None:
+        job["lora_alpha"] = args.lora_alpha
+    if args.epochs is not None:
+        job["epochs"] = args.epochs
+    if args.lr is not None:
+        job["learning_rate"] = args.lr
+    if args.interview_context:
+        job["interview_context"] = args.interview_context
     cmd = [
         sys.executable,
         str(ENGINE_DIR / "daytona_train_job.py"),
         "--job-json",
         json.dumps(job, ensure_ascii=False),
     ]
-    print(f"[prosode] Training '{args.voice}' on pure pre-RLHF base {base_model} -> {out_dir}")
+    print(f"[prosode] Training V2 pure-user voice '{args.voice}' on pre-RLHF {base_model} -> {out_dir}")
     res = subprocess.run(cmd)
     return int(res.returncode)
 
@@ -149,23 +157,37 @@ def cmd_draft(args: argparse.Namespace) -> int:
     text = args.text
     if args.text_file:
         text = Path(args.text_file).read_text(encoding="utf-8")
-    if not text:
-        print("Error: provide --text or --text-file", file=sys.stderr)
+    notes = args.notes
+    if args.notes_file:
+        notes = Path(args.notes_file).read_text(encoding="utf-8")
+    if not text and not notes:
+        print("Error: provide --notes/--notes-file or --text/--text-file", file=sys.stderr)
         return 1
 
     voice_id = args.voice_id or (Path(adapter_path).name if adapter_path else "default")
     payload: dict[str, Any] = {
         "voice_id": voice_id,
         "adapter_key": adapter_path,
-        "source_text": text,
         "format": args.format,
     }
+    if notes:
+        payload["facts"] = notes
+    if text:
+        payload["source_text"] = text
     if args.context:
         payload["context"] = args.context
     if args.glossary:
         payload["glossary"] = json.loads(args.glossary)
     if args.target_words:
         payload["target_words"] = args.target_words
+    if args.max_words:
+        payload["max_words"] = args.max_words
+    if args.max_chars:
+        payload["max_chars"] = args.max_chars
+    if args.person:
+        payload["person"] = args.person
+    if args.return_candidates and args.return_candidates > 1:
+        payload["return_candidates"] = args.return_candidates
 
     secret = args.secret or os.environ.get("PROSODE_INTERNAL_SECRET", "local-dev-secret")
     resp = _post_local_api(args.url, "/infer", payload, secret)
@@ -188,6 +210,10 @@ def cmd_revise(args: argparse.Namespace) -> int:
         payload["mode"] = args.mode
     if args.replacements:
         payload["replacements"] = json.loads(args.replacements)
+    if args.delete_sentences:
+        payload["delete_sentences"] = json.loads(args.delete_sentences)
+    if args.delete_sentence_indices:
+        payload["delete_sentence_indices"] = json.loads(args.delete_sentence_indices)
     if args.target_span:
         payload["target_span"] = args.target_span
     if args.paragraph_index is not None:
@@ -204,6 +230,31 @@ def cmd_revise(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_playbook(args: argparse.Namespace) -> int:
+    adapter_dir = Path(args.adapter).resolve()
+    meta_path = adapter_dir / "prosode_meta.json"
+    if not meta_path.is_file():
+        print(f"Error: prosode_meta.json not found in {adapter_dir}", file=sys.stderr)
+        return 1
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    if args.json:
+        out = {
+            "voice_id": meta.get("voice_id") or adapter_dir.name,
+            "recipe_version": meta.get("recipe_version"),
+            "playbook_source": meta.get("playbook_source"),
+            "playbook": meta.get("playbook"),
+            "playbook_markdown": meta.get("playbook_markdown"),
+        }
+        print(json.dumps(out, indent=2, ensure_ascii=False))
+    else:
+        md = meta.get("playbook_markdown")
+        if not md:
+            print("No distilled V2 Voice Playbook found in prosode_meta.json (legacy V1 adapter).", file=sys.stderr)
+            return 1
+        print(md)
+    return 0
+
+
 def cmd_list(args: argparse.Namespace) -> int:
     adapters_dir = Path(args.adapters_dir).resolve()
     voices: list[dict[str, Any]] = []
@@ -216,7 +267,9 @@ def cmd_list(args: argparse.Namespace) -> int:
                     "voice_id": meta.get("voice_id") or child.name,
                     "path": str(child),
                     "base_model": meta.get("base_model"),
+                    "recipe_version": meta.get("recipe_version"),
                     "clean_samples": meta.get("clean_samples"),
+                    "has_playbook": bool(meta.get("playbook") or meta.get("playbook_markdown")),
                     "voice_description": meta.get("voice_description"),
                 })
     print(json.dumps({"adapters_dir": str(adapters_dir), "voices": voices}, indent=2, ensure_ascii=False))
@@ -232,18 +285,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_clean.add_argument("--out", help="Optional output JSONL path for cleaned samples.")
     p_clean.set_defaults(func=cmd_clean)
 
-    p_train = sub.add_parser("train", help="Train a private voice LoRA on a pure pre-RLHF base model.")
+    p_train = sub.add_parser("train", help="Train a private V2 pure-user voice LoRA + Playbook on a pre-RLHF base model.")
     p_train.add_argument("--voice", required=True, help="Voice slug (e.g. pm_slack, cold_email).")
-    p_train.add_argument("--samples", required=True, help="Path to user writing samples (20-200 recommended).")
+    p_train.add_argument("--samples", required=True, help="Path to single-channel user writing samples (20-200 recommended).")
     p_train.add_argument("--output", help="Output directory for LoRA adapter (default: ./adapters/<voice>).")
     p_train.add_argument("--voice-desc", default="Direct, natural personal writing voice.")
+    p_train.add_argument("--interview-context", default=None, help="Optional onboarding context (channel, audience, taboos) woven into the distilled Voice Playbook.")
     p_train.add_argument("--base-model", default=cleanroom.DEFAULT_BASE_MODEL)
     p_train.add_argument("--format", default="post")
-    p_train.add_argument("--lora-r", type=int, default=16)
-    p_train.add_argument("--lora-alpha", type=int, default=32)
-    p_train.add_argument("--epochs", type=int, default=2)
-    p_train.add_argument("--lr", type=float, default=1.5e-4)
+    p_train.add_argument("--lora-r", type=int, default=None, help="Override adaptive V2 LoRA rank (default: adaptive r=32).")
+    p_train.add_argument("--lora-alpha", type=int, default=None, help="Override adaptive V2 LoRA alpha (default: adaptive alpha=64).")
+    p_train.add_argument("--epochs", type=int, default=None, help="Override adaptive V2 epoch budget (default: adaptive ~45-62 steps).")
+    p_train.add_argument("--lr", type=float, default=None, help="Override adaptive V2 learning rate.")
     p_train.set_defaults(func=cmd_train)
+
+    p_pb = sub.add_parser("playbook", help="Inspect the auto-distilled V2 Voice Playbook for a trained local adapter.")
+    p_pb.add_argument("--adapter", required=True, help="Path to local LoRA adapter directory.")
+    p_pb.add_argument("--json", action="store_true", help="Print structured JSON playbook instead of Skill Markdown.")
+    p_pb.set_defaults(func=cmd_playbook)
 
     p_serve = sub.add_parser("serve", help="Start local FastAPI multi-LoRA + NLI reranking server.")
     p_serve.add_argument("--host", default="127.0.0.1")
@@ -253,26 +312,34 @@ def build_parser() -> argparse.ArgumentParser:
     p_serve.add_argument("--eager", action="store_true", help="Load base model weights immediately at boot.")
     p_serve.set_defaults(func=cmd_serve)
 
-    p_draft = sub.add_parser("draft", help="Translate source text into a trained voice via local server.")
+    p_draft = sub.add_parser("draft", help="Render choppy notes or translate source text into a trained voice via local server.")
     p_draft.add_argument("--adapter", required=True, help="Path to local LoRA adapter directory.")
     p_draft.add_argument("--voice-id", default=None)
-    p_draft.add_argument("--text", default=None, help="Complete factual source text to translate into voice.")
+    p_draft.add_argument("--notes", default=None, help="Choppy 5-12 word telegraphic fact bullets with explicit subjects (preferred).")
+    p_draft.add_argument("--notes-file", default=None, help="Read choppy telegraphic notes from file.")
+    p_draft.add_argument("--text", default=None, help="Complete factual source text to translate 1-to-1 into voice.")
     p_draft.add_argument("--text-file", default=None, help="Read source text from file.")
     p_draft.add_argument("--format", default="auto")
     p_draft.add_argument("--context", default=None)
-    p_draft.add_argument("--glossary", default=None, help='JSON dict, e.g. \'{"Prosode": "voice adapter tool"}\'')
+    p_draft.add_argument("--glossary", default=None, help='JSON dict, e.g. \'{"Pangram": "an AI text detector"}\'')
     p_draft.add_argument("--target-words", type=int, default=None)
+    p_draft.add_argument("--max-words", type=int, default=None)
+    p_draft.add_argument("--max-chars", type=int, default=None)
+    p_draft.add_argument("--person", choices=["first", "second", "third"], default=None)
+    p_draft.add_argument("--return-candidates", type=int, default=1, help="Return top 1-4 ranked candidates (2+ recommended; 4 for non-English).")
     p_draft.add_argument("--url", default=os.environ.get("PROSODE_LOCAL_URL", "http://127.0.0.1:8000"))
     p_draft.add_argument("--secret", default=None)
-    p_draft.add_argument("--json", action="store_true", help="Print full JSON response including guard scores.")
+    p_draft.add_argument("--json", action="store_true", help="Print full JSON response including faithfulness & guard scores.")
     p_draft.set_defaults(func=cmd_draft)
 
-    p_rev = sub.add_parser("revise", help="Patch or re-roll a draft without AI rewriting.")
+    p_rev = sub.add_parser("revise", help="Patch, delete sentences, or re-roll a draft without AI rewriting.")
     p_rev.add_argument("--adapter", required=True, help="Path to local LoRA adapter directory.")
     p_rev.add_argument("--voice-id", default=None)
     p_rev.add_argument("--draft", required=True, help="Existing Prosode draft text.")
-    p_rev.add_argument("--mode", choices=["atomic", "reroll_span", "reroll_full"], default=None)
+    p_rev.add_argument("--mode", choices=["atomic", "delete_sentences", "reroll_span", "reroll_full"], default=None)
     p_rev.add_argument("--replacements", default=None, help='JSON list: [{"find":"old","replace":"new"}]')
+    p_rev.add_argument("--delete-sentences", default=None, help='JSON list of exact sentence substrings to delete')
+    p_rev.add_argument("--delete-sentence-indices", default=None, help='JSON list of 0-based sentence indices to delete')
     p_rev.add_argument("--target-span", default=None)
     p_rev.add_argument("--paragraph-index", type=int, default=None)
     p_rev.add_argument("--replacement-facts", default=None)
