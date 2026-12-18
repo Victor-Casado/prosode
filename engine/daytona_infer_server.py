@@ -524,6 +524,7 @@ class DaytonaInferenceEngine:
         # llama.cpp backend: a running llama-server with the 4-bit base model and voices as GGUF LoRAs
         self.llamacpp_url = os.environ.get("PROSODE_LLAMACPP_URL", "http://127.0.0.1:8080").rstrip("/")
         self._llamacpp_lora_ids: dict[str, int] = {}
+        self.max_model_len = MAX_MODEL_LEN  # llamacpp lowers it to one llama-server slot's context
         # Lightweight GPU-batched NLI Semantic Faithfulness Reranker (~288MB VRAM, ~10-20ms)
         self.enable_nli_guard = (
             os.environ.get("PROSODE_ENABLE_NLI_GUARD", "true").strip().lower() not in ("0", "false", "no")
@@ -1363,11 +1364,16 @@ class DaytonaInferenceEngine:
         )
 
         if self.preferred_backend == "llamacpp":
+            import httpx
+
             self._refresh_llamacpp_loras_sync(wait_s=120.0)
+            # llama-server splits -c across its parallel slots, and each candidate runs in one slot
+            props = httpx.get(f"{self.llamacpp_url}/props", timeout=10.0).json()
+            self.max_model_len = min(MAX_MODEL_LEN, int(props["default_generation_settings"]["n_ctx"]))
             self.backend = "llamacpp"
             self._startup_ms = round((time.perf_counter() - t0) * 1000.0, 1)
             print(
-                f"[{SERVICE_NAME}] llama.cpp ready url={self.llamacpp_url} "
+                f"[{SERVICE_NAME}] llama.cpp ready url={self.llamacpp_url} max_model_len={self.max_model_len} "
                 f"voices={sorted(self._llamacpp_lora_ids)} banned_tokens={len(self.logit_bias)}",
                 flush=True,
             )
@@ -1668,8 +1674,6 @@ class DaytonaInferenceEngine:
     def _llamacpp_lora_id(self, adapter_dir: Path) -> int:
         name = Path(adapter_dir).name
         if name not in self._llamacpp_lora_ids:
-            self._refresh_llamacpp_loras_sync()
-        if name not in self._llamacpp_lora_ids:
             raise RuntimeError(
                 f"Voice '{name}' is not loaded in llama-server. Convert it to {name}/adapter.gguf "
                 "and restart llama-server so it loads the new adapter."
@@ -1691,7 +1695,9 @@ class DaytonaInferenceEngine:
     ) -> tuple[list[str], int, int, list[float] | None]:
         import httpx
 
-        chosen = await asyncio.to_thread(self._llamacpp_lora_id, adapter_dir) if adapter_dir is not None else None
+        # Ids follow llama-server's --lora order, which shifts when it restarts with a voice added or removed
+        await asyncio.to_thread(self._refresh_llamacpp_loras_sync)
+        chosen = self._llamacpp_lora_id(adapter_dir) if adapter_dir is not None else None
         # Name every loaded voice: llama-server applies all of them at full scale when the list is empty
         lora = [{"id": i, "scale": 1.0 if i == chosen else 0.0} for i in sorted(set(self._llamacpp_lora_ids.values()))]
         use_spread = bool(temp_spread and num_candidates >= 2 and 0.0 < float(temperature) <= 0.55)
@@ -2239,7 +2245,7 @@ class DaytonaInferenceEngine:
 
         safe_prompt, budget_info = enforce_context_budget(
             built_prompt,
-            max_model_len=MAX_MODEL_LEN,
+            max_model_len=self.max_model_len,
             max_new_tokens=eff_max_tokens,
             tokenizer=self.tokenizer,
             truncate_context=truncate_context,
@@ -2363,7 +2369,7 @@ class DaytonaInferenceEngine:
                 )
                 safe_retry_prompt, retry_budget = enforce_context_budget(
                     retry_prompt,
-                    max_model_len=MAX_MODEL_LEN,
+                    max_model_len=self.max_model_len,
                     max_new_tokens=eff_max_tokens,
                     tokenizer=self.tokenizer,
                     truncate_context=truncate_context,
@@ -2746,7 +2752,7 @@ class DaytonaInferenceEngine:
             span_stops = list(TRANSLATION_STOP_SEQUENCES)
             safe_prompt, budget_info = enforce_context_budget(
                 span_prompt,
-                max_model_len=MAX_MODEL_LEN,
+                max_model_len=self.max_model_len,
                 max_new_tokens=eff_max_tokens,
                 tokenizer=self.tokenizer,
                 truncate_context=truncate_context,
@@ -2823,7 +2829,7 @@ class DaytonaInferenceEngine:
                 )
                 safe_retry_prompt, retry_budget = enforce_context_budget(
                     retry_prompt,
-                    max_model_len=MAX_MODEL_LEN,
+                    max_model_len=self.max_model_len,
                     max_new_tokens=eff_max_tokens,
                     tokenizer=self.tokenizer,
                     truncate_context=truncate_context,
@@ -3209,7 +3215,7 @@ def create_app(engine: DaytonaInferenceEngine | None = None) -> Any:
             )
             enforce_context_budget(
                 preview_prompt,
-                max_model_len=MAX_MODEL_LEN,
+                max_model_len=svc.max_model_len,
                 max_new_tokens=req.max_tokens,
                 truncate_context=req.truncate_context,
             )
