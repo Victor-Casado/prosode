@@ -1680,6 +1680,13 @@ class DaytonaInferenceEngine:
             )
         return self._llamacpp_lora_ids[name]
 
+    def _budget_new_tokens(self, max_tokens: int) -> int:
+        """Reply tokens to reserve when fitting a prompt into max_model_len."""
+        if self.backend == "llamacpp":
+            # llama-server only rejects a prompt that fills the slot; a reply that runs past it just stops
+            return min(max_tokens, self.max_model_len // 2)
+        return max_tokens
+
     async def _generate_llamacpp(
         self,
         *,
@@ -2246,7 +2253,7 @@ class DaytonaInferenceEngine:
         safe_prompt, budget_info = enforce_context_budget(
             built_prompt,
             max_model_len=self.max_model_len,
-            max_new_tokens=eff_max_tokens,
+            max_new_tokens=self._budget_new_tokens(eff_max_tokens),
             tokenizer=self.tokenizer,
             truncate_context=truncate_context,
         )
@@ -2370,7 +2377,7 @@ class DaytonaInferenceEngine:
                 safe_retry_prompt, retry_budget = enforce_context_budget(
                     retry_prompt,
                     max_model_len=self.max_model_len,
-                    max_new_tokens=eff_max_tokens,
+                    max_new_tokens=self._budget_new_tokens(eff_max_tokens),
                     tokenizer=self.tokenizer,
                     truncate_context=truncate_context,
                 )
@@ -2753,7 +2760,7 @@ class DaytonaInferenceEngine:
             safe_prompt, budget_info = enforce_context_budget(
                 span_prompt,
                 max_model_len=self.max_model_len,
-                max_new_tokens=eff_max_tokens,
+                max_new_tokens=self._budget_new_tokens(eff_max_tokens),
                 tokenizer=self.tokenizer,
                 truncate_context=truncate_context,
             )
@@ -2830,7 +2837,7 @@ class DaytonaInferenceEngine:
                 safe_retry_prompt, retry_budget = enforce_context_budget(
                     retry_prompt,
                     max_model_len=self.max_model_len,
-                    max_new_tokens=eff_max_tokens,
+                    max_new_tokens=self._budget_new_tokens(eff_max_tokens),
                     tokenizer=self.tokenizer,
                     truncate_context=truncate_context,
                 )
@@ -3181,7 +3188,7 @@ def create_app(engine: DaytonaInferenceEngine | None = None) -> Any:
             "nli_ready": svc.nli_ready,
             "nli_model": svc.nli_model_id if svc.enable_nli_guard else None,
             "allowed_base_models": list(ALLOWED_PURE_BASE_MODELS),
-            "max_model_len": MAX_MODEL_LEN,
+            "max_model_len": svc.max_model_len,
             "warm_inference": is_warm_inference(),
             "auto_stop_interval": get_auto_stop_interval(),
             "decode_defaults": DEFAULT_DECODE_CONFIG,
@@ -3216,7 +3223,7 @@ def create_app(engine: DaytonaInferenceEngine | None = None) -> Any:
             enforce_context_budget(
                 preview_prompt,
                 max_model_len=svc.max_model_len,
-                max_new_tokens=req.max_tokens,
+                max_new_tokens=svc._budget_new_tokens(req.max_tokens),
                 truncate_context=req.truncate_context,
             )
         except ValueError as exc:
